@@ -52,8 +52,12 @@ jobs:
           docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -t "$IMAGE:dev" .
           docker run --rm --entrypoint python "$IMAGE:dev" -c 'import ast, pathlib, fastapi, psycopg, boto3; ast.parse(pathlib.Path("aca_entry.py").read_text())'
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker push "$IMAGE:dev"
-          digest=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE:dev")
+          for attempt in 1 2 3; do
+            if docker push "$IMAGE:dev"; then break; fi
+            if [[ $attempt == 3 ]]; then exit 1; fi
+            sleep $((attempt * 10))
+          done
+          digest=$(docker image inspect --format='{{index .RepoDigests 0}}' "$IMAGE:dev")
           [[ $digest == "$IMAGE@sha256:"* ]]
           echo "image=$digest" >> "$GITHUB_OUTPUT"
 
