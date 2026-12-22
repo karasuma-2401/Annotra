@@ -24,7 +24,7 @@ jobs:
         with:
           python-version: '3.13'
       - run: npm ci && npm run build
-      - run: python -m pip install --only-binary=:all: -r requirements.txt
+      - run: "python -m pip install --only-binary=:all: -r requirements.txt"
       - run: python ci/fixture.py
       - run: python -m unittest -q test_studio test_dataset test_storage test_database test_proposals
       - run: python check_batch.py
