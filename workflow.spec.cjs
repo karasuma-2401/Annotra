@@ -1,0 +1,22 @@
+const { login, setup } = require("./team-fixture.cjs");
+const { test, expect } = require("@playwright/test");
+test("review and handoff", async ({ page }) => {
+  test.setTimeout(90000);
+  await setup(page);
+  await page.getByRole("button", { name: "Giữ gợi ý" }).click();
+  await page.getByLabel("Đối tượng cứu hộ").selectOption("true");
+  await page.getByLabel("Nguồn gốc").selectOption("true");
+  await page.getByLabel("Che khuất").selectOption("none");
+  await page.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "Xem yêu cầu & kết luận" }).click();
+  await page.getByLabel("Kết quả sinh").selectOption("valid");
+  await page.getByRole("button", { name: "Nộp & tiếp" }).click();
+  await expect(page.locator(".task-id")).not.toHaveText("R2561");
+  await page.getByText("Đăng xuất").click();
+  await page.locator(".gateway input").first().waitFor();
+  await login(page, "bob");
+  await expect(
+    page.getByPlaceholder("Kết luận / lý do sửa bước 2"),
+  ).toBeVisible();
+});
+

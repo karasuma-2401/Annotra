@@ -1,0 +1,16 @@
+**
+!Dockerfile
+!package.json
+!package-lock.json
+!index.html
+!tsconfig.json
+!*.tsx
+!*.css
+!requirements.txt
+!database.py
+!model.py
+!team.py
+!storage.py
+!server.py
+
+!operations.py

@@ -1,0 +1,109 @@
+{
+  "location": "japanwest",
+  "properties": {
+    "environmentId": "__ENVIRONMENT_ID__",
+    "workloadProfileName": "Consumption",
+    "configuration": {
+      "activeRevisionsMode": "Single",
+      "ingress": {
+        "external": true,
+        "targetPort": 8000,
+        "allowInsecure": false,
+        "transport": "auto"
+      },
+      "registries": [
+        {
+          "server": "ghcr.io",
+          "username": "__GHCR_USER__",
+          "passwordSecretRef": "ghcr-read"
+        }
+      ],
+      "secrets": [
+        {
+          "name": "database-url",
+          "value": "__STUDIO_DB__"
+        },
+        {
+          "name": "r2-key",
+          "value": "__R2_ACCESS_KEY_ID__"
+        },
+        {
+          "name": "r2-secret",
+          "value": "__R2_SECRET_ACCESS_KEY__"
+        },
+        {
+          "name": "ghcr-read",
+          "value": "__GHCR_READ_TOKEN__"
+        }
+      ]
+    },
+    "template": {
+      "containers": [
+        {
+          "name": "rescuepair-studio",
+          "image": "__IMAGE_DIGEST__",
+          "resources": {
+            "cpu": 0.25,
+            "memory": "0.5Gi"
+          },
+          "env": [
+            {
+              "name": "STUDIO_MODE",
+              "value": "cloud"
+            },
+            {
+              "name": "STUDIO_HOST",
+              "value": "__HOST__"
+            },
+            {
+              "name": "STUDIO_PROJECT",
+              "value": "a19daa4792bc323b91d5040298cb340a1aa428a4ecac090ef8df08aa817dd73b"
+            },
+            {
+              "name": "R2_ACCOUNT_ID",
+              "value": "__ACCOUNT__"
+            },
+            {
+              "name": "R2_BUCKET",
+              "value": "rescuepair-images"
+            },
+            {
+              "name": "STUDIO_PROXY_IPS",
+              "value": "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1"
+            },
+            {
+              "name": "PORT",
+              "value": "8000"
+            },
+            {
+              "name": "STUDIO_DB",
+              "secretRef": "database-url"
+            },
+            {
+              "name": "R2_ACCESS_KEY_ID",
+              "secretRef": "r2-key"
+            },
+            {
+              "name": "R2_SECRET_ACCESS_KEY",
+              "secretRef": "r2-secret"
+            }
+          ]
+        }
+      ],
+      "scale": {
+        "minReplicas": 0,
+        "maxReplicas": 1,
+        "rules": [
+          {
+            "name": "http",
+            "http": {
+              "metadata": {
+                "concurrentRequests": "10"
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,27 @@
+.venv/
+node_modules/
+dist/
+private/
+*.log
+__pycache__/
+test-results/
+*.png
+
+.ruff_cache/
+
+.env
+
+.env.*
+
+!.env.example
+
+# Local Gemini working copies and generated artifacts
+design/
+.vercel/
+*.sqlite*
+*.db
+*.dpapi
+*.tar.gz
+*.pem
+*.key
+playwright-report/

@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: rescuepair-studio
+    runtime: docker
+    plan: free
+    region: singapore
+    autoDeploy: false
+    envVars:
+      - key: STUDIO_DB
+        sync: false
+      - key: STUDIO_PROJECT
+        sync: false
+      - key: R2_ACCOUNT_ID
+        sync: false
+      - key: R2_BUCKET
+        value: rescuepair-images
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: STUDIO_PROXY_IPS
+        sync: false

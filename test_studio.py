@@ -1,0 +1,293 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+tmp = tempfile.TemporaryDirectory()
+os.environ.update(
+    STUDIO_MODE="local",
+    STUDIO_DB="sqlite:///" + str(Path(tmp.name) / "test.db"),
+    STUDIO_MANIFEST="private/fixture/manifest.json",
+)
+import concurrent.futures
+import secrets
+
+import server
+
+
+def fresh():
+    return TestClient(server.app, headers={"X-Studio": "1"})
+
+
+admin = fresh()
+assert admin.post(
+    "/api/login", json={"name": "admin", "password": secrets.token_urlsafe()}
+).is_success
+
+
+def create(name, role="both"):
+    invite = admin.post("/api/members", json={"name": name, "role": role}).json()
+    client = fresh()
+    login = {
+        "name": name,
+        "password": secrets.token_urlsafe(),
+        "invite": invite["code"],
+    }
+    assert client.post("/api/login", json=login).is_success
+    assert fresh().post("/api/login", json=login).status_code == 401
+    return client
+
+
+a, b = create("alice"), create("bob")
+
+
+def assign(key, first="alice", second="bob", version=0):
+    return admin.post(
+        "/api/assign", json={"keys": {key: version}, "a": first, "b": second}
+    )
+
+
+for key, item in server.items.items():
+    assert (
+        assign(key) if item["first"] == "A1" else assign(key, "bob", "alice")
+    ).is_success
+
+
+def put(k, u, data, rev=0, final=False):
+    return u.put("/api/task/" + k, json=data, params={"rev": rev, "submit": final})
+
+
+def get(k, u):
+    return u.get("/api/task/" + k)
+
+
+class Studio(unittest.TestCase):
+    def setUp(self):
+        initial = set(server.items)
+
+        def cleanup():
+            keys = set(server.items) - initial
+            if not keys:
+                return
+            with server.db.begin() as conn:
+                for table in (server.events, server.jobs):
+                    conn.execute(
+                        table.delete().where(
+                            table.c.key.in_(keys), table.c.project == server.project
+                        )
+                    )
+            for key in keys:
+                server.items.pop(key)
+
+        self.addCleanup(cleanup)
+
+    def test_team(self):
+        k = next(iter(server.items))
+        assert fresh().get("/api", headers={"X-Actor": "A1"}).status_code == 401
+        assert a.get("/api/team").status_code == 403
+        assert assign(k, "alice", "alice").status_code == 422
+        assert assign(k, "alice", "bob").status_code == 409
+        reviewer = create("reviewer", "reviewer")
+        assert assign(k, "reviewer", "alice", 1).status_code == 422
+        assert reviewer.get("/api/image/" + k + "/after").status_code == 403
+        assert admin.post("/api/members/reviewer/toggle").is_success
+        assert reviewer.get("/api").status_code == 401
+        assert admin.get("/api/team").is_success
+
+    def test_concurrent(self):
+        people = [create("pilot" + str(i)) for i in range(15)]
+        for i in range(15):
+            key = "sample" + str(i)
+            server.items[key] = dict(
+                next(iter(server.items.values())),
+                id=key,
+                mode="independent",
+                proposals=[],
+            )
+            assert assign(key, "pilot" + str(i), "pilot" + str((i + 1) % 15)).is_success
+
+        def flow(i):
+            key = "sample" + str(i)
+            who = people[i]
+            assert len(who.get("/api").json()["tasks"]) == 2
+            d = get(key, who).json()["data"]
+            assert put(key, who, d).is_success
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=15) as pool:
+            list(pool.map(flow, range(15)))
+        assert assign("sample0", version=1).status_code == 409
+
+    def test_batch_atomicity(self):
+        names = ["batch-first", "batch-second"]
+        for key in names:
+            server.items[key] = dict(next(iter(server.items.values())), id=key)
+            assert assign(key).is_success
+        result = admin.post(
+            "/api/assign",
+            json={"keys": {names[0]: 1, names[1]: 9}, "a": "bob", "b": "alice"},
+        )
+        assert result.status_code == 409
+        assert get(names[0], a).is_success and get(names[0], b).status_code == 403
+        assert assign(names[0], "bob", "alice", 1).is_success
+        assert get(names[0], a).status_code == 403 and get(names[0], b).is_success
+
+    def test_sessions(self):
+        account = create("temp-user")
+        assert account.get("/api").is_success
+        assert (
+            account.post(
+                "/api/logout", headers={"Sec-Fetch-Site": "cross-site"}
+            ).status_code
+            == 403
+        )
+        assert account.post("/api/logout").is_success
+        assert account.get("/api").status_code == 401
+
+    def test_review(self):
+        k = next(iter(server.items))
+        assert get(k, b).status_code == 403
+        d = get(k, a).json()["data"]
+        d.update(scanned=True, revealed=True, status="ambiguous")
+        assert put(k, a, d, 0, True).status_code == 422
+        for box in d["boxes"]:
+            box.update(decision="accepted", new="ambiguous", valid="true", occ="none")
+        assert put(k, a, d).status_code == 200
+        assert put(k, a, d).status_code == 409
+        assert put(k, a, d, 1, True).status_code == 200
+        assert put(k, a, d, 2).status_code == 409
+        review = get(k, b).json()
+        assert not review["data"]["scanned"]
+        d["reason"] = "OK"
+        assert put(k, b, d, 0, True).status_code == 200
+        out = b.get("/api/export").json()["records"][0]["label"]
+        assert out["annotation"]["annotators"] == ["alice", "bob"]
+        assert out["after_objects"] and not out["ignore_regions"]
+        assert len(a.get("/api/history/" + k).json()) == 2
+        assert len(b.get("/api/history/" + k).json()) == 1
+        from dataset import verify_release
+
+        result = admin.get("/api/release").json()
+        assert verify_release(result, server.manifest)["complete"] >= 1
+        result["records"][0]["revision"] += 1
+        with self.assertRaises(ValueError):
+            verify_release(result, server.manifest)
+
+    def test_private(self):
+        k = next(k for k, i in server.items.items() if i["mode"] == "independent")
+        assert a.get("/api/task/" + k, headers={"X-Member": "bob"}).status_code == 403
+        d = get(k, a).json()["data"]
+        d.update(
+            notes="private",
+            scanned=True,
+            status="missing_requested_object",
+            revealed=True,
+        )
+        assert put(k, a, d, 0, True).status_code == 200
+        other = get(k, b).json()
+        assert (
+            not other["data"]["notes"] and not other["proposals"] and not other["final"]
+        )
+        assert "private" not in b.get("/api/export").text
+
+    def test_invalid_link(self):
+        k = list(server.items)[1]
+        d = get(k, b).json()["data"]
+        d.update(scanned=True, revealed=True, status="valid")
+        for box in d["boxes"]:
+            box.update(decision="accepted", new="false", valid="true", occ="none")
+        assert put(k, b, d, 0, True).status_code == 422
+        d["boxes"][0]["xy"] = [0, 1, 2000, 9]
+        assert put(k, b, d).status_code == 422
+
+    def test_single(self):
+        server.items["single"] = {
+            "id": "single",
+            "images": {"real": next(iter(server.items.values()))["images"]["before"]},
+            "first": "A1",
+            "mode": "blank",
+            "ontology": "v2.1",
+        }
+        assert assign("single").is_success
+        t = get("single", a).json()
+        assert t["classes"][0] == "rescue_personnel"
+        d = t["data"]
+        d.update(view="ground", scanned=True)
+        assert put("single", a, d, 0, True).status_code == 200
+        label = a.get("/api/export").json()["records"][-1]["label"]
+        assert (
+            "generation_status" not in label and label["scene"]["viewpoint"] == "ground"
+        )
+
+    def test_closed_independent_pair(self):
+        key = "isolated-insights"
+        template = next(i for i in server.items.values() if i["mode"] == "independent")
+        server.items[key] = dict(template, id=key)
+        self.addCleanup(server.items.pop, key)
+        assert assign(key).is_success
+        d = get(key, a).json()["data"]
+        d.update(
+            scanned=True, revealed=True, status="ambiguous", notes="private example"
+        )
+        assert put(key, a, d, 0, True).is_success
+        assert "private example" not in admin.get("/api/insights").text
+        assert "private example" not in admin.get("/api/release").text
+        assert b.get("/api/history/" + key).json() == []
+        d.update(notes="", status="missing_requested_object")
+        assert put(key, b, d, 0, True).is_success
+        pair = next(
+            r
+            for r in admin.get("/api/insights").json()["comparisons"]
+            if r["id"] == key
+        )
+        assert (
+            pair["left"]["status"] == "ambiguous"
+            and pair["right"]["status"] == "missing_requested_object"
+        )
+        assert all(
+            x["label"].get("pair_id") != key
+            or len(x["label"]["annotation"]["annotators"]) == 1
+            for x in admin.get("/api/release").json()["records"]
+        )
+        with server.db.begin() as conn:
+            for table in [server.events, server.jobs]:
+                conn.execute(table.delete().where(table.c.key == key))
+
+    def test_operations(self):
+        u, v = create("ops_first"), create("ops_second")
+        key = next(
+            k
+            for k, i in server.items.items()
+            if i["mode"] == "independent" and not k.startswith("sample")
+        )
+        real_items = server.items.copy()
+        real_project = server.project
+        self.assertEqual(u.get("/api/insights").status_code, 403)
+        self.assertEqual(v.get("/api/release").status_code, 403)
+        self.assertEqual(u.get("/api/history/" + key).status_code, 403)
+        self.assertEqual(admin.post("/api/members/admin/recover").status_code, 403)
+        code = admin.post("/api/members/ops_first/recover").json()["code"]
+        self.assertEqual(u.get("/api").status_code, 401)
+        pwd = secrets.token_urlsafe()
+        payload = {"name": "ops_first", "password": pwd, "invite": code}
+        self.assertTrue(u.post("/api/login", json=payload).is_success)
+        self.assertEqual(fresh().post("/api/login", json=payload).status_code, 401)
+        new = secrets.token_urlsafe()
+        self.assertTrue(
+            u.post(
+                "/api/password", json={"current": pwd, "replacement": new}
+            ).is_success
+        )
+        self.assertEqual(u.get("/api").status_code, 401)
+        self.assertTrue(
+            u.post("/api/login", json={"name": "ops_first", "password": new}).is_success
+        )
+        self.assertNotIn(code, admin.get("/api/insights").text)
+        self.assertEqual(server.project, real_project)
+        self.assertEqual(server.items, real_items)
+
+
+def tearDownModule():
+    server.db.dispose()
+    tmp.cleanup()
