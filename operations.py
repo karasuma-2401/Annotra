@@ -1,4 +1,4 @@
-"""Operational pilot reports. Never merge independent labels."""
+"""Operational pilot reports. Keep both original submissions immutable."""
 
 import json
 import secrets
@@ -10,7 +10,7 @@ from argon2.exceptions import VerifyMismatchError
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field, SecretStr
 
-from model import Draft, check, digest, render
+from model import Draft, check, digest, render, merged_record
 
 
 class Password(BaseModel):
@@ -374,6 +374,87 @@ def register_ops(
             raise HTTPException(409, "Phân công đã thay đổi.") from None
         return {"count": len(rows)}
 
+    @app.post("/api/transfer/{key}")
+    def transfer(key: str, body: dict, _=manager):
+        old, new, version = body.get("from"), body.get("to"), body.get("version")
+        reason = body.get("reason")
+        if (
+            key not in items
+            or type(version) is not int
+            or not isinstance(old, str)
+            or not isinstance(new, str)
+            or not isinstance(reason, str)
+            or not 0 < len(reason.strip()) <= 2000
+        ):
+            raise HTTPException(422, "Kiểm tra người nhận, phiên bản và lý do.")
+        with db.begin() as conn:
+            # Same row lock as save(). Reject stale dialogs and roll back on error.
+            scope = (j.project == project, j.key == key)
+            if not conn.execute(
+                jobs.update()
+                .where(*scope, j.started, j.version == version)
+                .values(version=j.version + 1)
+            ).rowcount:
+                raise HTTPException(409, "Phân công đã thay đổi. Hãy tải lại.")
+            job = conn.execute(sa.select(jobs).where(*scope)).one()
+            if old not in (job.a, job.b) or new in (job.a, job.b):
+                raise HTTPException(422, "Người nhận phải khác cả hai người hiện tại.")
+            blind = items[key]["mode"] == "independent"
+            slot = "a" if job.a == old else "b"
+            role = "annotator" if blind or slot == "a" else "reviewer"
+            member = conn.scalar(
+                sa.select(m.role)
+                .where(m.name == new, m.active, m.password.is_not(None))
+                .with_for_update()
+            )
+            if member not in ("both", role):
+                raise HTTPException(422, "Người nhận chưa kích hoạt hoặc sai vai trò.")
+            history = (e.project == project, e.key == key)
+            last = conn.execute(
+                sa.select(events)
+                .where(*history, e.actor == old)
+                .order_by(e.rev.desc())
+                .limit(1)
+            ).first()
+            if last and last.final:
+                raise HTTPException(409, "Không thể chuyển lượt đã nộp.")
+            if conn.scalar(sa.select(e.rev).where(*history, e.actor == new).limit(1)):
+                raise HTTPException(
+                    409, "Người nhận đã từng lưu mẫu này. Hãy chọn người khác."
+                )
+            copied = bool(last and not blind)
+            if copied:
+                draft = dict(
+                    last.data, seconds=0, pause=0, scanned=False, revealed=False
+                )
+                conn.execute(
+                    events.insert().values(
+                        project=project,
+                        key=key,
+                        actor=new,
+                        rev=1,
+                        at=time.time(),
+                        final=False,
+                        data=draft,
+                    )
+                )
+            conn.execute(jobs.update().where(*scope).values(**{slot: new}))
+            log(
+                conn,
+                "transfer",
+                dict(
+                    name=key,
+                    previous=old,
+                    replacement=new,
+                    slot=slot,
+                    reason=reason.strip(),
+                    source_revision=last.rev if last else None,
+                    copied=copied,
+                    version=version + 1,
+                ),
+            )
+        return dict(version=version + 1, copied=copied)
+
     def decisions_for(conn):
         return {
             v["name"]: v
@@ -408,7 +489,7 @@ def register_ops(
     def resolve(key: str, body: dict, _=manager):
         reason = body.get("reason")
         if (
-            body.get("choice") not in ("left", "right")
+            body.get("choice") not in ("left", "right", "merged")
             or not isinstance(reason, str)
             or not 0 < len(reason.strip()) <= 2000
         ):
@@ -426,20 +507,32 @@ def register_ops(
             job = conn.execute(
                 sa.select(jobs).where(j.project == project, j.key == key)
             ).one()
-            actors = set(
-                conn.scalars(
-                    sa.select(e.actor).where(
-                        e.project == project, e.key == key, e.final
-                    )
+            finals = {
+                r.actor: r
+                for r in conn.execute(
+                    sa.select(events).where(e.project == project, e.key == key, e.final)
                 )
-            )
-            if key in decisions_for(conn) or not {job.a, job.b} <= actors:
+            }
+            if key in decisions_for(conn) or not {job.a, job.b} <= finals.keys():
                 raise HTTPException(409, "Đã khóa hoặc chưa đủ hai bản nộp.")
-            log(
-                conn,
-                "resolve",
-                dict(name=key, choice=body["choice"], reason=reason.strip()),
-            )
+            decision = dict(name=key, choice=body["choice"], reason=reason.strip())
+            if decision["choice"] == "merged":
+                decision.update(base=body.get("base"), picks=body.get("picks"))
+                sources = [
+                    dict(
+                        revision=finals[u].rev,
+                        draft=finals[u].data,
+                        label={"annotation": {"annotators": [u]}},
+                    )
+                    for u in (job.a, job.b)
+                ]
+                try:
+                    merged_record(items[key], sources, decision)
+                except ValueError as exc:
+                    raise HTTPException(
+                        422, "Kiểm tra bản nền và các box được chọn."
+                    ) from exc
+            log(conn, "resolve", decision)
         return True
 
     @app.get("/api/locked")
@@ -456,7 +549,11 @@ def register_ops(
                 dict(
                     id=k,
                     decision=d,
-                    record=bundle["records"][2 * idx + int(d["choice"] == "right")],
+                    record=merged_record(
+                        items[k], bundle["records"][2 * idx : 2 * idx + 2], d
+                    )
+                    if d["choice"] == "merged"
+                    else bundle["records"][2 * idx + int(d["choice"] == "right")],
                 )
             )
         bundle["selected"] = chosen

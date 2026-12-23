@@ -56,6 +56,47 @@ def setUpModule():
     a, b = login("alice"), login("bob")
 
 
+def verify_downloads():
+    """Use the temporary local batch, never a deployed account or data."""
+    import socket, subprocess, threading, time
+    import uvicorn
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        url = f"http://127.0.0.1:{sock.getsockname()[1]}"
+        service = uvicorn.Server(uvicorn.Config(server.app, log_level="error"))
+        thread = threading.Thread(
+            target=service.run, kwargs={"sockets": [sock]}, daemon=True
+        )
+        thread.start()
+        try:
+            deadline = time.monotonic() + 10
+            while not service.started:
+                if not thread.is_alive() or time.monotonic() > deadline:
+                    raise RuntimeError("Local server failed")
+                time.sleep(0.05)
+            subprocess.run(
+                ["node", "ci/downloads.cjs"],
+                check=True,
+                timeout=100,
+                text=True,
+                input=json.dumps(
+                    [
+                        url,
+                        admin.cookies["rp_session"],
+                        a.cookies["rp_session"],
+                        str(source.parent),
+                    ]
+                ),
+            )
+            for endpoint in ["release", "locked"]:
+                bundle = json.loads((source.parent / f"{endpoint}.json").read_bytes())
+                assert verify_release(bundle, source)["complete"] == 3
+        finally:
+            service.should_exit = True
+            thread.join(5)
+
+
 class Batch(unittest.TestCase):
     def test_pilot(self):
 
@@ -110,10 +151,37 @@ class Batch(unittest.TestCase):
                 reason="review",
                 notes="review",
             )
+            if row["mode"] == "independent":
+                d["boxes"].append(
+                    dict(
+                        id="after-second",
+                        side="after",
+                        cls="helicopter",
+                        xy=[1, 2, 10, 12],
+                        decision="manual",
+                        valid="true",
+                        occ="none",
+                        new="true",
+                    )
+                )
             result = put(k, two, d, 0, True)
             assert result.is_success, result.text
             assert a.get("/api/decisions").status_code == 403
             assert admin.get("/api/locked").status_code == 409
+            if row["mode"] == "independent":
+                decision.update(choice="merged", base="right", picks=[["right", 0]])
+            else:
+                decision.update(
+                    choice="merged",
+                    base="right",
+                    picks=[["left", i] for i in range(len(d["boxes"]))],
+                )
+                assert admin.post(url, json=dict(decision, picks=[])).status_code == 422
+            for invalid in [[["left", -1]], [["right", 999]], decision["picks"] * 2]:
+                assert (
+                    admin.post(url, json=dict(decision, picks=invalid)).status_code
+                    == 422
+                )
             assert admin.post(url, json=decision).is_success
             assert admin.post(url, json=decision).status_code == 409
         bundle = admin.get("/api/locked").json()
@@ -122,10 +190,23 @@ class Batch(unittest.TestCase):
             r["record"]["draft"]["notes"] == "review" for r in bundle["selected"]
         )
         assert verify_release(bundle, source)["complete"] == 3
+        assert all(
+            r["record"]["label"]["annotation"]["step"] == "adjudicated"
+            for r in bundle["selected"]
+        )
+        import hashlib
+
         bundle["selected"][0]["decision"]["choice"] = "left"
+        bundle["selected_sha256"] = hashlib.sha256(
+            json.dumps(
+                bundle["selected"], sort_keys=True, separators=(",", ":")
+            ).encode()
+        ).hexdigest()
         with self.assertRaises(ValueError):
             verify_release(bundle, source)
         assert b.get("/api/locked").status_code == 403
+        if os.getenv("ANNOTRA_CHECK_DOWNLOADS") == "1":
+            verify_downloads()
         for i in range(4):
             login("pilot" + str(i)).close()
         for i in range(24):

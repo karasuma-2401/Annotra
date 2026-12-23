@@ -241,3 +241,41 @@ def render(item, d, step, users, minutes):
             obj["is_valid_rescue"] = "ambiguous"
         out[dest].append(obj)
     return out
+
+
+def merged_record(item, records, decision):
+    """Rebuild an adjudicated sandbox record exclusively from immutable submissions."""
+    base = decision.get("base")
+    picks = decision.get("picks")
+    if (
+        base not in ("left", "right")
+        or not isinstance(picks, list)
+        or len(picks) > 2000
+    ):
+        raise ValueError("Chọn bản nền và danh sách box hợp lệ.")
+    sides = dict(zip(("left", "right"), records, strict=True))
+    boxes = []
+    for pick in picks:
+        if (
+            not isinstance(pick, list)
+            or len(pick) != 2
+            or pick[0] not in ("left", "right")
+            or type(pick[1]) is not int
+            or not 0 <= pick[1] < len(sides[pick[0]]["draft"]["boxes"])
+        ):
+            raise ValueError("Box được chọn không tồn tại.")
+        boxes.append(sides[pick[0]]["draft"]["boxes"][pick[1]])
+    draft = Draft.model_validate(dict(sides[base]["draft"], boxes=boxes))
+    check(draft, item, False, True)
+    authors = [r["label"]["annotation"]["annotators"][-1] for r in records]
+    minutes = sum(r["draft"]["seconds"] for r in records) / 60
+    label = render(item, draft, "adjudicated", authors, minutes)
+    return dict(
+        label=json.loads(json.dumps(label)),
+        draft=draft.model_dump(mode="json"),
+        source_revisions=[r["revision"] for r in records],
+        ontology=item["ontology"],
+        images={side: i["sha256"] for side, i in item["images"].items()},
+        run=item.get("run"),
+        report_sha256=item.get("report_sha256"),
+    )

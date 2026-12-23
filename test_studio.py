@@ -83,6 +83,78 @@ class Studio(unittest.TestCase):
 
         self.addCleanup(cleanup)
 
+    def test_transfer(self):
+        replacement = create("replacement")
+        original = create("outgoing")
+        create("reviewonly", "reviewer")
+        for mode in ("assisted", "independent"):
+            key = "handover-" + mode
+            server.items[key] = dict(
+                next(i for i in server.items.values() if i["mode"] == mode), id=key
+            )
+            assert assign(key, "outgoing", "bob").is_success
+            d = get(key, original).json()["data"]
+            d.update(notes="first notes", seconds=90, scanned=True)
+            assert put(key, original, d).is_success
+            url = "/api/transfer/" + key
+            payload = {
+                "from": "outgoing",
+                "to": "replacement",
+                "reason": "shift change",
+                "version": 1,
+            }
+            assert a.post(url, json=payload).status_code == 403
+            for invalid in [dict(to="reviewonly"), dict(to="bob"), dict(reason=" ")]:
+                assert admin.post(url, json=payload | invalid).status_code == 422
+            if mode == "independent":
+                assert admin.post("/api/members/outgoing/toggle").is_success
+            assert admin.post(url, json=payload).is_success
+            assert admin.post(url, json=payload).status_code == 409
+            assert get(key, original).status_code in (401, 403)
+            row = get(key, replacement).json()
+            assert not row["data"]["scanned"] and row["data"]["seconds"] == 0
+            assert row["data"]["notes"] == ("first notes" if mode == "assisted" else "")
+            assert row["rev"] == int(mode == "assisted")
+            with server.db.connect() as conn:
+                assert (
+                    conn.scalar(
+                        server.sa.select(server.events.c.data).where(
+                            server.events.c.key == key,
+                            server.events.c.actor == "outgoing",
+                        )
+                    )["notes"]
+                    == "first notes"
+                )
+
+    def test_transfer_reviewer_preserves_submitted_step(self):
+        key = "transfer-review"
+        server.items[key] = dict(
+            next(i for i in server.items.values() if i["mode"] == "blank"), id=key
+        )
+        reviewer = create("shift2", "reviewer")
+        assert assign(key).is_success
+        draft = get(key, a).json()["data"]
+        draft.update(scanned=True, revealed=True, status="ambiguous")
+        assert put(key, a, draft, 0, True).is_success
+        replacement = {
+            "version": 1,
+            "from": "alice",
+            "to": "shift2",
+            "reason": "shift change",
+        }
+        url = "/api/transfer/" + key
+        assert admin.post(url, json=replacement).status_code in (409, 422)
+        replacement["from"] = "bob"
+        assert admin.post(url, json=replacement).is_success
+        assert get(key, b).status_code == 403
+        data = get(key, reviewer).json()["data"]
+        data.update(scanned=True, revealed=True, status="valid", reason="checked")
+        assert put(key, reviewer, data, 0, True).is_success
+        assert get(key, a).json()["data"]["status"] == "ambiguous"
+        replacement.update(version=2, to="bob")
+        replacement["from"] = "shift2"
+        assert admin.post(url, json=replacement).status_code == 409
+
     def test_team(self):
         k = next(iter(server.items))
         assert fresh().get("/api", headers={"X-Actor": "A1"}).status_code == 401

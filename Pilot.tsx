@@ -1,3 +1,4 @@
+import { hasMeaningfulDifference, newLabel } from "./AnnotraDiff";
 import {
   useCallback,
   useEffect,
@@ -59,22 +60,40 @@ interface PlanPayload {
   pending: number;
 }
 
+type BoxAttrValue = boolean | number | string | null;
+
 interface DraftBox {
+  originalIndex: number;
+  id: string;
+  source: number | null;
   cls: string;
   xy: number[];
   side: string;
   decision: string;
+  new: string;
+  occ: BoxAttrValue;
+  valid: BoxAttrValue;
+  match: string;
+  notes: string;
 }
 
 interface Draft {
   boxes: DraftBox[];
+  view: string;
+  reason: string;
   notes: string;
   status: string;
 }
 
+type DecisionSide = "left" | "right";
+type DecisionChoice = DecisionSide | "merged";
+type MergePick = [DecisionSide, number];
+
 interface AdminDecision {
-  choice: "left" | "right";
+  choice: DecisionChoice;
   reason: string;
+  base?: DecisionSide;
+  picks?: MergePick[];
 }
 
 interface DecisionItem {
@@ -89,8 +108,12 @@ interface DecisionItem {
 }
 
 interface DecisionFormDraft {
-  choice: "left" | "right" | "";
+  choice: DecisionChoice | "";
   reason: string;
+  base: DecisionSide;
+  picks: MergePick[];
+  picksInitialized: boolean;
+  picksCustomized: boolean;
 }
 
 interface LockedDownloadMeta {
@@ -166,6 +189,106 @@ function asNumber(value: unknown): number {
     if (Number.isFinite(parsed)) return parsed;
   }
   return 0;
+}
+
+function asNullableNumber(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+function asBoxAttrValue(value: unknown): BoxAttrValue {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed ? trimmed : null;
+  }
+  return null;
+}
+
+function asMatchString(value: unknown): string {
+  if (typeof value === "string") return value.trim();
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  if (Array.isArray(value)) {
+    return value
+      .map((entry) => asString(entry).trim())
+      .filter(Boolean)
+      .join(", ");
+  }
+  return "";
+}
+
+function asScalarText(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  if (typeof value === "boolean") return value ? "true" : "false";
+  if (value !== null && value !== undefined) {
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return "";
+    }
+  }
+  return "";
+}
+
+function formatOcc(value: BoxAttrValue): string {
+  if (value === null) return "—";
+  if (typeof value === "boolean") return value ? "Có" : "Không";
+  if (typeof value === "number") return String(value);
+  const key = value.trim().toLowerCase();
+  if (key === "true" || key === "yes") return "Có";
+  if (key === "false" || key === "no" || key === "none") return "Không";
+  if (key === "partial") return "Một phần";
+  if (key === "heavy") return "Nặng";
+  if (key === "full") return "Hoàn toàn";
+  return value;
+}
+
+function formatValid(value: BoxAttrValue): string {
+  if (value === null) return "—";
+  if (typeof value === "boolean") return value ? "Hợp lệ" : "Không hợp lệ";
+  if (typeof value === "number") return String(value);
+  const key = value.trim().toLowerCase();
+  if (key === "true" || key === "valid" || key === "yes") return "Hợp lệ";
+  if (key === "false" || key === "invalid" || key === "no") return "Không hợp lệ";
+  if (key === "uncertain") return "Chưa chắc";
+  return value;
+}
+
+function isRejectedDecision(decision: string): boolean {
+  const key = decision.trim().toLowerCase();
+  return key === "reject" || key === "rejected" || key === "delete" || key === "deleted";
+}
+
+function isAcceptedDecision(decision: string): boolean {
+  const key = decision.trim().toLowerCase();
+  return (
+    key === "accept" ||
+    key === "accepted" ||
+    key === "approve" ||
+    key === "approved" ||
+    key === "keep" ||
+    key === "kept"
+  );
+}
+
+function boxDecisionBadgeClass(decision: string): string {
+  if (!decision.trim()) return "pilot-badge";
+  if (isRejectedDecision(decision)) return "pilot-badge pilot-badge-danger";
+  if (isAcceptedDecision(decision)) return "pilot-badge pilot-badge-ok";
+  const key = decision.trim().toLowerCase();
+  if (key === "edit" || key === "edited" || key === "modified") {
+    return "pilot-badge pilot-badge-warn";
+  }
+  if (key === "manual" || key === "added" || key === "new") {
+    return "pilot-badge pilot-badge-info";
+  }
+  return "pilot-badge";
 }
 
 function formatMode(mode: string): string {
@@ -320,30 +443,74 @@ async function apiFetch<T = unknown>(
 
 function normalizeDraft(raw: unknown): Draft {
   if (!isRecord(raw)) {
-    return { boxes: [], notes: "", status: "" };
+    return { boxes: [], view: "", reason: "", notes: "", status: "" };
   }
   const boxesRaw = Array.isArray(raw.boxes) ? raw.boxes : [];
-  const boxes: DraftBox[] = boxesRaw.filter(isRecord).map((b) => ({
-    cls: asString(b.cls),
-    xy: Array.isArray(b.xy) ? b.xy.map((v) => asNumber(v)) : [],
-    side: asString(b.side),
-    decision: asString(b.decision),
-  }));
+  const boxes: DraftBox[] = [];
+  boxesRaw.forEach((b, idx) => {
+    if (!isRecord(b)) return;
+    boxes.push({
+      originalIndex: idx,
+      id: asString(b.id),
+      source: asNullableNumber(b.source),
+      cls: asString(b.cls),
+      xy: Array.isArray(b.xy) ? b.xy.map((v) => asNumber(v)) : [],
+      side: asString(b.side),
+      decision: asString(b.decision),
+      new: asString(b.new),
+      occ: asBoxAttrValue(b.occ),
+      valid: asBoxAttrValue(b.valid),
+      match: asMatchString(b.match),
+      notes: asString(b.notes),
+    });
+  });
   return {
     boxes,
+    view: asScalarText(raw.view),
+    reason: asString(raw.reason),
     notes: asString(raw.notes),
     status: asString(raw.status),
   };
 }
 
+function normalizeMergePicks(raw: unknown): MergePick[] {
+  if (!Array.isArray(raw)) return [];
+  const picks: MergePick[] = [];
+  for (const entry of raw) {
+    if (!Array.isArray(entry) || entry.length < 2) continue;
+    const side = entry[0];
+    const index = asNullableNumber(entry[1]);
+    if (
+      (side === "left" || side === "right") &&
+      index !== null &&
+      Number.isInteger(index) &&
+      index >= 0
+    ) {
+      picks.push([side, index]);
+    }
+  }
+  return picks;
+}
+
 function normalizeDecision(raw: unknown): AdminDecision | null {
   if (!isRecord(raw)) return null;
-  const choice = raw.choice === "left" || raw.choice === "right" ? raw.choice : null;
-  if (!choice) return null;
-  return {
-    choice,
-    reason: asString(raw.reason),
-  };
+  if (raw.choice === "left" || raw.choice === "right") {
+    return {
+      choice: raw.choice,
+      reason: asString(raw.reason),
+    };
+  }
+  if (raw.choice === "merged") {
+    const base =
+      raw.base === "left" || raw.base === "right" ? raw.base : undefined;
+    return {
+      choice: "merged",
+      reason: asString(raw.reason),
+      base,
+      picks: normalizeMergePicks(raw.picks),
+    };
+  }
+  return null;
 }
 
 function normalizeDecisionsPayload(raw: unknown): DecisionItem[] {
@@ -477,15 +644,150 @@ function buildComparisonRows(
   });
 }
 
-function hasCountDifference(item: DecisionItem): boolean {
-  if (item.left.boxes.length !== item.right.boxes.length) return true;
-  const leftCls = countByField(item.left.boxes, (b) => b.cls);
-  const rightCls = countByField(item.right.boxes, (b) => b.cls);
-  if (buildComparisonRows(leftCls, rightCls).some((r) => r.diff !== 0)) return true;
-  const leftSide = countByField(item.left.boxes, (b) => b.side);
-  const rightSide = countByField(item.right.boxes, (b) => b.side);
-  if (buildComparisonRows(leftSide, rightSide).some((r) => r.diff !== 0)) return true;
-  return false;
+function findDraftBox(
+  item: DecisionItem,
+  side: DecisionSide,
+  originalIndex: number,
+): DraftBox | undefined {
+  const boxes = side === "left" ? item.left.boxes : item.right.boxes;
+  return boxes.find((b) => b.originalIndex === originalIndex);
+}
+
+function buildDefaultPicks(item: DecisionItem, base: DecisionSide): MergePick[] {
+  const boxes = base === "left" ? item.left.boxes : item.right.boxes;
+  const picks: MergePick[] = [];
+  const seenSources = new Set<number>();
+  const seenIds = new Set<string>();
+  for (const box of boxes) {
+    if (box.source !== null) {
+      if (seenSources.has(box.source)) continue;
+      seenSources.add(box.source);
+    }
+    const trimmedId = box.id.trim();
+    if (trimmedId) {
+      if (seenIds.has(trimmedId)) continue;
+      seenIds.add(trimmedId);
+    }
+    picks.push([base, box.originalIndex]);
+  }
+  return picks;
+}
+
+function isBoxPicked(
+  picks: MergePick[],
+  side: DecisionSide,
+  originalIndex: number,
+): boolean {
+  return picks.some(([s, idx]) => s === side && idx === originalIndex);
+}
+
+function toggleMergePick(
+  item: DecisionItem,
+  currentPicks: MergePick[],
+  side: DecisionSide,
+  originalIndex: number,
+): MergePick[] {
+  if (isBoxPicked(currentPicks, side, originalIndex)) {
+    return currentPicks.filter(
+      ([s, idx]) => !(s === side && idx === originalIndex),
+    );
+  }
+  const targetBox = findDraftBox(item, side, originalIndex);
+  if (!targetBox) return currentPicks;
+
+  const targetSource = targetBox.source;
+  const targetId = targetBox.id.trim();
+
+  const filtered = currentPicks.filter(([s, idx]) => {
+    const existing = findDraftBox(item, s, idx);
+    if (!existing) return true;
+    if (
+      targetSource !== null &&
+      existing.source !== null &&
+      existing.source === targetSource
+    ) {
+      return false;
+    }
+    const existingId = existing.id.trim();
+    if (targetId && existingId && existingId === targetId) {
+      return false;
+    }
+    return true;
+  });
+
+  return [...filtered, [side, originalIndex]];
+}
+
+function getMergeValidationWarnings(
+  item: DecisionItem,
+  picks: MergePick[],
+): string[] {
+  const warnings: string[] = [];
+  const allSources = new Set<number>();
+  for (const box of item.left.boxes) {
+    if (box.source !== null) allSources.add(box.source);
+  }
+  for (const box of item.right.boxes) {
+    if (box.source !== null) allSources.add(box.source);
+  }
+
+  const pickedBoxes: Array<{ side: DecisionSide; box: DraftBox }> = [];
+  const pickedSources = new Set<number>();
+  const pickedById = new Map<string, { side: DecisionSide; box: DraftBox }>();
+
+  for (const [side, idx] of picks) {
+    const box = findDraftBox(item, side, idx);
+    if (!box) continue;
+    pickedBoxes.push({ side, box });
+    if (box.source !== null) pickedSources.add(box.source);
+    const trimmedId = box.id.trim();
+    if (trimmedId) pickedById.set(trimmedId, { side, box });
+  }
+
+  const missingSources = Array.from(allSources)
+    .filter((src) => !pickedSources.has(src))
+    .sort((a, b) => a - b);
+  if (missingSources.length > 0) {
+    warnings.push(
+      `Thiếu quyết định đề xuất (source): ${missingSources.map((s) => `#${s}`).join(", ")}.`,
+    );
+  }
+
+  for (const { box } of pickedBoxes) {
+    const matchTarget = box.match.trim();
+    if (!matchTarget) continue;
+    const label = box.id.trim() || `#${box.originalIndex}`;
+    const targetEntry = pickedById.get(matchTarget);
+    if (!targetEntry) {
+      warnings.push(
+        `Khung ${label} liên kết match tới "${matchTarget}" nhưng khung đích chưa được chọn.`,
+      );
+      continue;
+    }
+    const ownId = box.id.trim();
+    if (
+      ownId &&
+      targetEntry.box.match.trim() &&
+      targetEntry.box.match.trim() !== ownId
+    ) {
+      warnings.push(
+        `Liên kết match giữa "${ownId}" và "${matchTarget}" không khớp hai chiều.`,
+      );
+    }
+  }
+
+  return warnings;
+}
+
+function emptyDecisionDraft(): DecisionFormDraft {
+  return {
+    choice: "",
+    reason: "",
+    base: "left",
+    picks: [],
+    picksInitialized: false,
+    picksCustomized: false,
+  };
 }
 
 function countRecordsInLocked(payload: unknown): number | null {
@@ -534,6 +836,7 @@ export function Pilot({ onReload }: PilotProps) {
   const [onlyDiff, setOnlyDiff] = useState(false);
   const [decisionSearch, setDecisionSearch] = useState("");
   const [formDrafts, setFormDrafts] = useState<Record<string, DecisionFormDraft>>({});
+  const [confirmingDecisionId, setConfirmingDecisionId] = useState<string | null>(null);
 
   // Tab 4: Locked Export
   const [lockedLoading, setLockedLoading] = useState(false);
@@ -562,6 +865,7 @@ export function Pilot({ onReload }: PilotProps) {
   }, []);
 
   const closeDialog = useCallback(() => {
+    setConfirmingDecisionId(null);
     setOpen(false);
     window.requestAnimationFrame(() => {
       triggerRef.current?.focus();
@@ -574,12 +878,16 @@ export function Pilot({ onReload }: PilotProps) {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        closeDialog();
+        if (confirmingDecisionId !== null) {
+          setConfirmingDecisionId(null);
+        } else {
+          closeDialog();
+        }
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, closeDialog]);
+  }, [open, closeDialog, confirmingDecisionId]);
 
   // --- Tab 1: Preflight actions ---
   const runPreflight = useCallback(async (items: unknown[]) => {
@@ -809,7 +1117,7 @@ export function Pilot({ onReload }: PilotProps) {
       if (modeFilter === "two" && item.mode === "independent") return false;
       if (statusFilter === "pending" && item.decision !== null) return false;
       if (statusFilter === "decided" && item.decision === null) return false;
-      if (onlyDiff && !hasCountDifference(item)) return false;
+      if (onlyDiff && !hasMeaningfulDifference(item)) return false;
       if (q) {
         const hay = `${item.id} ${item.batch} ${item.a} ${item.b} ${item.mode}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -828,23 +1136,172 @@ export function Pilot({ onReload }: PilotProps) {
   }, [filteredDecisions, selectedDecisionId]);
 
   const activeDraft: DecisionFormDraft = useMemo(() => {
-    if (!activeDecisionItem) return { choice: "", reason: "" };
-    return formDrafts[activeDecisionItem.id] ?? { choice: "", reason: "" };
+    if (!activeDecisionItem) return emptyDecisionDraft();
+    return formDrafts[activeDecisionItem.id] ?? emptyDecisionDraft();
   }, [activeDecisionItem, formDrafts]);
 
-  const updateActiveDraft = useCallback(
-    (patch: Partial<DecisionFormDraft>) => {
+  const activeDisplayPicks: MergePick[] = useMemo(() => {
+    if (!activeDecisionItem) return [];
+    if (activeDecisionItem.decision !== null) {
+      return activeDecisionItem.decision.choice === "merged"
+        ? activeDecisionItem.decision.picks ?? []
+        : [];
+    }
+    if (activeDraft.choice === "merged") {
+      return activeDraft.picksInitialized
+        ? activeDraft.picks
+        : buildDefaultPicks(activeDecisionItem, activeDraft.base);
+    }
+    if (activeDraft.choice === "right") {
+      return buildDefaultPicks(activeDecisionItem, "right");
+    }
+    return buildDefaultPicks(activeDecisionItem, activeDraft.base);
+  }, [activeDecisionItem, activeDraft]);
+
+  const activeMergeWarnings = useMemo(() => {
+    if (
+      !activeDecisionItem ||
+      activeDecisionItem.decision !== null ||
+      activeDraft.choice !== "merged"
+    ) {
+      return [];
+    }
+    return getMergeValidationWarnings(activeDecisionItem, activeDisplayPicks);
+  }, [activeDecisionItem, activeDraft.choice, activeDisplayPicks]);
+
+  const selectDecisionChoice = useCallback(
+    (nextChoice: DecisionChoice) => {
+      if (!activeDecisionItem || activeDecisionItem.decision !== null) return;
+      const item = activeDecisionItem;
+      const id = item.id;
+      setDecisionActionError(null);
+      setConfirmingDecisionId(null);
+      setFormDrafts((prev) => {
+        const cur = prev[id] ?? emptyDecisionDraft();
+        if (nextChoice === "merged") {
+          const picks = cur.picksInitialized
+            ? cur.picks
+            : buildDefaultPicks(item, cur.base);
+          return {
+            ...prev,
+            [id]: {
+              ...cur,
+              choice: "merged",
+              picks,
+              picksInitialized: true,
+            },
+          };
+        }
+        return {
+          ...prev,
+          [id]: {
+            ...cur,
+            choice: nextChoice,
+          },
+        };
+      });
+    },
+    [activeDecisionItem],
+  );
+
+  const selectMergeBase = useCallback(
+    (nextBase: DecisionSide) => {
+      if (!activeDecisionItem || activeDecisionItem.decision !== null) return;
+      const item = activeDecisionItem;
+      const id = item.id;
+      setDecisionActionError(null);
+      setConfirmingDecisionId(null);
+      setFormDrafts((prev) => {
+        const cur = prev[id] ?? emptyDecisionDraft();
+        const shouldReset = !cur.picksInitialized || !cur.picksCustomized;
+        return {
+          ...prev,
+          [id]: {
+            ...cur,
+            choice: "merged",
+            base: nextBase,
+            picks: shouldReset ? buildDefaultPicks(item, nextBase) : cur.picks,
+            picksInitialized: true,
+          },
+        };
+      });
+    },
+    [activeDecisionItem],
+  );
+
+  const resetMergePicksToBase = useCallback(() => {
+    if (!activeDecisionItem || activeDecisionItem.decision !== null) return;
+    const item = activeDecisionItem;
+    const id = item.id;
+    setDecisionActionError(null);
+    setConfirmingDecisionId(null);
+    setFormDrafts((prev) => {
+      const cur = prev[id] ?? emptyDecisionDraft();
+      return {
+        ...prev,
+        [id]: {
+          ...cur,
+          choice: "merged",
+          picks: buildDefaultPicks(item, cur.base),
+          picksInitialized: true,
+          picksCustomized: false,
+        },
+      };
+    });
+  }, [activeDecisionItem]);
+
+  const handleToggleBoxPick = useCallback(
+    (side: DecisionSide, originalIndex: number) => {
+      if (!activeDecisionItem || activeDecisionItem.decision !== null) return;
+      const item = activeDecisionItem;
+      const id = item.id;
+      setDecisionActionError(null);
+      setConfirmingDecisionId(null);
+      setFormDrafts((prev) => {
+        const cur = prev[id] ?? emptyDecisionDraft();
+        const startBase: DecisionSide =
+          cur.choice === "merged"
+            ? cur.base
+            : cur.choice === "right"
+              ? "right"
+              : cur.base;
+        const startPicks =
+          cur.choice === "merged" && cur.picksInitialized
+            ? cur.picks
+            : buildDefaultPicks(item, startBase);
+        const nextPicks = toggleMergePick(item, startPicks, side, originalIndex);
+        return {
+          ...prev,
+          [id]: {
+            ...cur,
+            choice: "merged",
+            base: startBase,
+            picks: nextPicks,
+            picksInitialized: true,
+            picksCustomized: true,
+          },
+        };
+      });
+    },
+    [activeDecisionItem],
+  );
+
+  const updateActiveReason = useCallback(
+    (reason: string) => {
       if (!activeDecisionItem) return;
       const id = activeDecisionItem.id;
       setDecisionActionError(null);
-      setFormDrafts((prev) => ({
-        ...prev,
-        [id]: {
-          choice: prev[id]?.choice ?? "",
-          reason: prev[id]?.reason ?? "",
-          ...patch,
-        },
-      }));
+      setConfirmingDecisionId(null);
+      setFormDrafts((prev) => {
+        const cur = prev[id] ?? emptyDecisionDraft();
+        return {
+          ...prev,
+          [id]: {
+            ...cur,
+            reason,
+          },
+        };
+      });
     },
     [activeDecisionItem],
   );
@@ -853,9 +1310,16 @@ export function Pilot({ onReload }: PilotProps) {
     async (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
       if (!activeDecisionItem || activeDecisionItem.decision !== null) return;
-      const draft = formDrafts[activeDecisionItem.id] ?? { choice: "", reason: "" };
-      if (draft.choice !== "left" && draft.choice !== "right") {
-        setDecisionActionError("Vui lòng chọn phương án Bên trái hoặc Bên phải.");
+      const id = activeDecisionItem.id;
+      const draft = formDrafts[id] ?? emptyDecisionDraft();
+      if (
+        draft.choice !== "left" &&
+        draft.choice !== "right" &&
+        draft.choice !== "merged"
+      ) {
+        setDecisionActionError(
+          "Vui lòng chọn phương án Bên trái, Bên phải hoặc Ghép từng khung.",
+        );
         return;
       }
       const trimmedReason = draft.reason.trim();
@@ -864,7 +1328,32 @@ export function Pilot({ onReload }: PilotProps) {
         return;
       }
 
-      const id = activeDecisionItem.id;
+      if (confirmingDecisionId !== id) {
+        setDecisionActionError(null);
+        setConfirmingDecisionId(id);
+        return;
+      }
+
+      const mergedPicks =
+        draft.choice === "merged"
+          ? draft.picksInitialized
+            ? draft.picks
+            : buildDefaultPicks(activeDecisionItem, draft.base)
+          : undefined;
+
+      const payload =
+        draft.choice === "merged"
+          ? {
+              choice: "merged" as const,
+              reason: trimmedReason,
+              base: draft.base,
+              picks: mergedPicks ?? [],
+            }
+          : {
+              choice: draft.choice,
+              reason: trimmedReason,
+            };
+
       setDecisionSubmittingId(id);
       setDecisionActionError(null);
       setDecisionActionNotice(null);
@@ -874,14 +1363,24 @@ export function Pilot({ onReload }: PilotProps) {
           `/api/decisions/${encodeURIComponent(id)}`,
           {
             method: "POST",
-            body: { choice: draft.choice, reason: trimmedReason },
+            body: payload,
           },
         );
+        const fallbackDecision: AdminDecision =
+          draft.choice === "merged"
+            ? {
+                choice: "merged",
+                reason: trimmedReason,
+                base: draft.base,
+                picks: mergedPicks ?? [],
+              }
+            : {
+                choice: draft.choice,
+                reason: trimmedReason,
+              };
         const savedDecision: AdminDecision =
-          normalizeDecision(isRecord(raw) && "decision" in raw ? raw.decision : raw) ?? {
-            choice: draft.choice,
-            reason: trimmedReason,
-          };
+          normalizeDecision(isRecord(raw) && "decision" in raw ? raw.decision : raw) ??
+          fallbackDecision;
 
         setDecisions((prev) =>
           prev
@@ -890,14 +1389,20 @@ export function Pilot({ onReload }: PilotProps) {
               )
             : prev,
         );
-        setDecisionActionNotice(
-          `Đã chốt quyết định cho mẫu ${id} (${
-            savedDecision.choice === "left"
+        setConfirmingDecisionId(null);
+        const choiceSummary =
+          savedDecision.choice === "merged"
+            ? `Ghép từng khung · ${savedDecision.picks?.length ?? 0} khung · nền ${
+                savedDecision.base === "right"
+                  ? `Bên phải (${activeDecisionItem.b})`
+                  : `Bên trái (${activeDecisionItem.a})`
+              }`
+            : savedDecision.choice === "left"
               ? `Bên trái · ${activeDecisionItem.a}`
-              : `Bên phải · ${activeDecisionItem.b}`
-          }).`,
-        );
+              : `Bên phải · ${activeDecisionItem.b}`;
+        setDecisionActionNotice(`Đã chốt quyết định cho mẫu ${id} (${choiceSummary}).`);
       } catch (err) {
+        setConfirmingDecisionId(null);
         setDecisionActionError(
           err instanceof Error && err.message
             ? err.message
@@ -907,7 +1412,7 @@ export function Pilot({ onReload }: PilotProps) {
         setDecisionSubmittingId(null);
       }
     },
-    [activeDecisionItem, formDrafts],
+    [activeDecisionItem, formDrafts, confirmingDecisionId],
   );
 
   // --- Tab 4: Locked Export ---
@@ -915,17 +1420,37 @@ export function Pilot({ onReload }: PilotProps) {
     setLockedLoading(true);
     setLockedError(null);
     try {
-      const payload = await apiFetch<unknown>("/api/locked", { method: "GET" });
+      const res = await fetch("/api/locked", {
+        method: "GET",
+        headers: {
+          "X-Studio": "1",
+        },
+        cache: "no-store",
+      });
+      const rawText = await res.text();
+      let parsed: unknown = null;
+      if (rawText.trim()) {
+        try {
+          parsed = JSON.parse(rawText);
+        } catch {
+          if (!res.ok) {
+            throw new Error(extractErrorMessage(null, res.status, rawText));
+          }
+          throw new Error("Phản hồi từ máy chủ không phải định dạng JSON hợp lệ.");
+        }
+      }
+      if (!res.ok) {
+        throw new Error(extractErrorMessage(parsed, res.status, rawText));
+      }
       const now = new Date();
       const filename = `annotra-locked-sandbox-${makeTimestampSlug(now)}.json`;
-      const jsonText = JSON.stringify(payload ?? {}, null, 2);
-      const bytes = triggerJsonDownload(jsonText, filename);
+      const bytes = triggerJsonDownload(rawText, filename);
       setLockedMeta({
         filename,
         bytes,
         at: now,
-        recordCount: countRecordsInLocked(payload),
-        jsonText,
+        recordCount: countRecordsInLocked(parsed),
+        jsonText: rawText,
       });
     } catch (err) {
       setLockedError(
@@ -966,10 +1491,53 @@ export function Pilot({ onReload }: PilotProps) {
       countByField(leftBoxes, (b) => b.decision),
       countByField(rightBoxes, (b) => b.decision),
     );
+    const draftFields = [
+      {
+        key: "view",
+        label: "Chế độ xem (view)",
+        leftVal: activeDecisionItem.left.view.trim(),
+        rightVal: activeDecisionItem.right.view.trim(),
+        displayLeft: activeDecisionItem.left.view.trim() || "—",
+        displayRight: activeDecisionItem.right.view.trim() || "—",
+      },
+      {
+        key: "status",
+        label: "Trạng thái (status)",
+        leftVal: activeDecisionItem.left.status.trim(),
+        rightVal: activeDecisionItem.right.status.trim(),
+        displayLeft: activeDecisionItem.left.status.trim()
+          ? formatStatus(activeDecisionItem.left.status)
+          : "—",
+        displayRight: activeDecisionItem.right.status.trim()
+          ? formatStatus(activeDecisionItem.right.status)
+          : "—",
+      },
+      {
+        key: "reason",
+        label: "Lý do bản nháp (reason)",
+        leftVal: activeDecisionItem.left.reason.trim(),
+        rightVal: activeDecisionItem.right.reason.trim(),
+        displayLeft: activeDecisionItem.left.reason.trim() || "—",
+        displayRight: activeDecisionItem.right.reason.trim() || "—",
+      },
+      {
+        key: "notes",
+        label: "Ghi chú bản nháp (notes)",
+        leftVal: activeDecisionItem.left.notes.trim(),
+        rightVal: activeDecisionItem.right.notes.trim(),
+        displayLeft: activeDecisionItem.left.notes.trim() || "—",
+        displayRight: activeDecisionItem.right.notes.trim() || "—",
+      },
+    ].map((row) => ({
+      ...row,
+      isDiff: row.leftVal !== row.rightVal,
+    }));
     return {
       leftTotal: leftBoxes.length,
       rightTotal: rightBoxes.length,
       totalDiff: leftBoxes.length - rightBoxes.length,
+      hasDiff: hasMeaningfulDifference(activeDecisionItem),
+      draftFields,
       byClass,
       bySide,
       byDecision,
@@ -1622,7 +2190,7 @@ export function Pilot({ onReload }: PilotProps) {
                       aria-pressed={onlyDiff}
                       onClick={() => setOnlyDiff((prev) => !prev)}
                     >
-                      Chỉ mẫu lệch số lượng
+                      Chỉ mẫu khác biệt
                     </button>
 
                     <div className="pilot-search-wrap">
@@ -1644,6 +2212,7 @@ export function Pilot({ onReload }: PilotProps) {
                       onClick={() => {
                         setDecisionActionError(null);
                         setDecisionActionNotice(null);
+                        setConfirmingDecisionId(null);
                         void loadDecisions();
                       }}
                     >
@@ -1719,7 +2288,7 @@ export function Pilot({ onReload }: PilotProps) {
                     >
                       {filteredDecisions.map((item) => {
                         const isSelected = activeDecisionItem?.id === item.id;
-                        const diff = hasCountDifference(item);
+                        const diff = hasMeaningfulDifference(item);
                         return (
                           <button
                             key={item.id}
@@ -1731,6 +2300,7 @@ export function Pilot({ onReload }: PilotProps) {
                               setSelectedDecisionId(item.id);
                               setDecisionActionError(null);
                               setDecisionActionNotice(null);
+                              setConfirmingDecisionId(null);
                             }}
                           >
                             <div className="pilot-list-top">
@@ -1740,7 +2310,9 @@ export function Pilot({ onReload }: PilotProps) {
                               {item.decision ? (
                                 <span className="pilot-badge pilot-badge-ok">
                                   <Lock size={10} aria-hidden="true" />
-                                  Đã chốt
+                                  {item.decision.choice === "merged"
+                                    ? "Đã chốt · Ghép"
+                                    : "Đã chốt"}
                                 </span>
                               ) : (
                                 <span className="pilot-badge pilot-badge-warn">
@@ -1774,7 +2346,7 @@ export function Pilot({ onReload }: PilotProps) {
                               )}
                               {diff && (
                                 <span className="pilot-badge pilot-badge-warn">
-                                  Lệch
+                                  Khác biệt
                                 </span>
                               )}
                             </div>
@@ -1783,7 +2355,37 @@ export function Pilot({ onReload }: PilotProps) {
                       })}
                     </div>
 
-                    {activeDecisionItem && activeComparison && (
+                    {activeDecisionItem && activeComparison && (() => {
+                      const isPending = activeDecisionItem.decision === null;
+                      const isMergeMode = isPending && activeDraft.choice === "merged";
+                      const isLockedMerged =
+                        activeDecisionItem.decision?.choice === "merged";
+                      const leftPickedCount = activeDisplayPicks.filter(
+                        ([s]) => s === "left",
+                      ).length;
+                      const rightPickedCount = activeDisplayPicks.filter(
+                        ([s]) => s === "right",
+                      ).length;
+                      const isConfirming =
+                        isPending && confirmingDecisionId === activeDecisionItem.id;
+                      const isSubmitting =
+                        decisionSubmittingId === activeDecisionItem.id;
+                      const draftDiffMap = {
+                        view:
+                          activeDecisionItem.left.view.trim() !==
+                          activeDecisionItem.right.view.trim(),
+                        status:
+                          activeDecisionItem.left.status.trim() !==
+                          activeDecisionItem.right.status.trim(),
+                        reason:
+                          activeDecisionItem.left.reason.trim() !==
+                          activeDecisionItem.right.reason.trim(),
+                        notes:
+                          activeDecisionItem.left.notes.trim() !==
+                          activeDecisionItem.right.notes.trim(),
+                      };
+
+                      return (
                       <div className="pilot-decisions-detail">
                         <div className="pilot-detail-head">
                           <div className="pilot-detail-title-row">
@@ -1809,9 +2411,19 @@ export function Pilot({ onReload }: PilotProps) {
                               <span className="pilot-badge pilot-badge-ok">
                                 <Lock size={11} aria-hidden="true" />
                                 Đã chốt:{" "}
-                                {activeDecisionItem.decision.choice === "left"
-                                  ? `Bên trái (${activeDecisionItem.a})`
-                                  : `Bên phải (${activeDecisionItem.b})`}
+                                {activeDecisionItem.decision.choice === "merged"
+                                  ? `Ghép khung (${
+                                      activeDecisionItem.decision.picks?.length ?? 0
+                                    } khung · nền ${
+                                      activeDecisionItem.decision.base === "right"
+                                        ? `Bên phải`
+                                        : activeDecisionItem.decision.base === "left"
+                                          ? `Bên trái`
+                                          : "—"
+                                    })`
+                                  : activeDecisionItem.decision.choice === "left"
+                                    ? `Bên trái (${activeDecisionItem.a})`
+                                    : `Bên phải (${activeDecisionItem.b})`}
                               </span>
                             ) : (
                               <span className="pilot-badge pilot-badge-warn">
@@ -1821,7 +2433,7 @@ export function Pilot({ onReload }: PilotProps) {
                           </div>
                         </div>
 
-                        {decisionActionError && (
+                        {decisionActionError && !isPending && (
                           <div className="pilot-alert pilot-alert-danger" role="alert">
                             <AlertCircle size={15} aria-hidden="true" />
                             <div className="pilot-alert-body">
@@ -1839,17 +2451,17 @@ export function Pilot({ onReload }: PilotProps) {
                           </div>
                         )}
 
-                        {/* Counts comparison summary */}
+                        {/* Counts & draft metadata comparison summary */}
                         <div className="pilot-card">
                           <div className="pilot-card-head">
                             <h4 className="pilot-card-title">
                               <GitCompare size={14} aria-hidden="true" />
-                              <span>Đối chiếu số lượng khung giữa hai lượt</span>
+                              <span>Đối chiếu chi tiết giữa hai lượt</span>
                             </h4>
                             <span
                               className={
                                 "pilot-badge pilot-mono" +
-                                (activeComparison.totalDiff !== 0
+                                (activeComparison.hasDiff
                                   ? " pilot-badge-warn"
                                   : " pilot-badge-ok")
                               }
@@ -1860,10 +2472,12 @@ export function Pilot({ onReload }: PilotProps) {
                                 ? ` (Δ ${
                                     activeComparison.totalDiff > 0 ? "+" : ""
                                   }${activeComparison.totalDiff})`
-                                : " (Khớp tổng)"}
+                                : activeComparison.hasDiff
+                                  ? " (Có khác biệt)"
+                                  : " (Khớp hoàn toàn)"}
                             </span>
                           </div>
-                          <div className="pilot-table-wrap" style={{ border: "none", borderRadius: 0, maxHeight: 210 }}>
+                          <div className="pilot-table-wrap" style={{ border: "none", borderRadius: 0, maxHeight: 240 }}>
                             <table className="pilot-table">
                               <thead>
                                 <tr>
@@ -1900,6 +2514,21 @@ export function Pilot({ onReload }: PilotProps) {
                                       : activeComparison.totalDiff}
                                   </td>
                                 </tr>
+
+                                {activeComparison.draftFields.map((field) => (
+                                  <tr
+                                    key={`draft-${field.key}`}
+                                    className={field.isDiff ? "is-diff" : undefined}
+                                  >
+                                    <td>Bản nháp</td>
+                                    <td>{field.label}</td>
+                                    <td className="is-num">{field.displayLeft}</td>
+                                    <td className="is-num">{field.displayRight}</td>
+                                    <td className="is-num">
+                                      {field.isDiff ? "Khác" : "Khớp"}
+                                    </td>
+                                  </tr>
+                                ))}
 
                                 {activeComparison.byClass.map((row) => (
                                   <tr
@@ -1950,6 +2579,38 @@ export function Pilot({ onReload }: PilotProps) {
                           </div>
                         </div>
 
+                        {isMergeMode && (
+                          <div className="pilot-merge-bar" role="status">
+                            <div className="pilot-merge-bar-info">
+                              <span className="pilot-badge pilot-badge-accent">
+                                <Layers size={11} aria-hidden="true" />
+                                Chế độ ghép từng khung
+                              </span>
+                              <span>
+                                Bản nền:{" "}
+                                <strong>
+                                  {activeDraft.base === "left"
+                                    ? `Bên trái (${activeDecisionItem.a || "Người 1"})`
+                                    : `Bên phải (${activeDecisionItem.b || "Người 2"})`}
+                                </strong>
+                              </span>
+                              <span className="pilot-mono">
+                                Đã chọn {activeDisplayPicks.length} khung (Trái{" "}
+                                {leftPickedCount} · Phải {rightPickedCount})
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              className="pilot-btn pilot-btn-sm"
+                              disabled={isSubmitting}
+                              onClick={resetMergePicksToBase}
+                            >
+                              <RefreshCw size={12} aria-hidden="true" />
+                              <span>Chọn lại theo bản nền</span>
+                            </button>
+                          </div>
+                        )}
+
                         {/* Side-by-side Draft cards */}
                         <div className="pilot-compare-grid">
                           {(
@@ -1959,21 +2620,28 @@ export function Pilot({ onReload }: PilotProps) {
                                 title: "Bên trái",
                                 actor: activeDecisionItem.a,
                                 draft: activeDecisionItem.left,
+                                pickedCount: leftPickedCount,
                               },
                               {
                                 key: "right" as const,
                                 title: "Bên phải",
                                 actor: activeDecisionItem.b,
                                 draft: activeDecisionItem.right,
+                                pickedCount: rightPickedCount,
                               },
                             ] as const
                           ).map((side) => {
                             const isChosen =
                               activeDecisionItem.decision?.choice === side.key;
+                            const isBaseSide =
+                              (isLockedMerged &&
+                                activeDecisionItem.decision?.base === side.key) ||
+                              (isMergeMode && activeDraft.base === side.key);
                             const classCounts = countByField(
                               side.draft.boxes,
                               (b) => b.cls,
                             );
+                            const showSelectionCol = isPending || isLockedMerged;
                             return (
                               <section
                                 key={side.key}
@@ -1993,8 +2661,18 @@ export function Pilot({ onReload }: PilotProps) {
                                         Được chọn
                                       </span>
                                     )}
+                                    {isBaseSide && (
+                                      <span className="pilot-badge pilot-badge-info">
+                                        Bản nền
+                                      </span>
+                                    )}
                                   </span>
                                   <div className="pilot-mini-counts">
+                                    {(isMergeMode || isLockedMerged) && (
+                                      <span className="pilot-badge pilot-badge-accent pilot-mono">
+                                        Chọn {side.pickedCount}/{side.draft.boxes.length}
+                                      </span>
+                                    )}
                                     <span className="pilot-badge pilot-mono">
                                       {side.draft.boxes.length} khung
                                     </span>
@@ -2007,6 +2685,47 @@ export function Pilot({ onReload }: PilotProps) {
                                 </div>
 
                                 <div className="pilot-side-body">
+                                  <div className="pilot-draft-meta">
+                                    <div
+                                      className={`pilot-draft-meta-item${
+                                        draftDiffMap.view ? " is-diff" : ""
+                                      }`}
+                                    >
+                                      <span className="pilot-draft-meta-label">
+                                        Chế độ xem (view)
+                                      </span>
+                                      <span className="pilot-draft-meta-val pilot-mono">
+                                        {side.draft.view.trim() || "—"}
+                                      </span>
+                                    </div>
+                                    <div
+                                      className={`pilot-draft-meta-item${
+                                        draftDiffMap.status ? " is-diff" : ""
+                                      }`}
+                                    >
+                                      <span className="pilot-draft-meta-label">
+                                        Trạng thái (status)
+                                      </span>
+                                      <span className="pilot-draft-meta-val">
+                                        {side.draft.status.trim()
+                                          ? formatStatus(side.draft.status)
+                                          : "—"}
+                                      </span>
+                                    </div>
+                                    <div
+                                      className={`pilot-draft-meta-item is-full${
+                                        draftDiffMap.reason ? " is-diff" : ""
+                                      }`}
+                                    >
+                                      <span className="pilot-draft-meta-label">
+                                        Lý do bản nháp (reason)
+                                      </span>
+                                      <span className="pilot-draft-meta-val">
+                                        {side.draft.reason.trim() || "—"}
+                                      </span>
+                                    </div>
+                                  </div>
+
                                   {Object.keys(classCounts).length > 0 && (
                                     <div className="pilot-mini-counts">
                                       {Object.entries(classCounts).map(
@@ -2029,36 +2748,200 @@ export function Pilot({ onReload }: PilotProps) {
                                   ) : (
                                     <div
                                       className="pilot-table-wrap"
-                                      style={{ maxHeight: 220 }}
+                                      style={{ maxHeight: 300 }}
                                     >
-                                      <table className="pilot-table">
+                                      <table className="pilot-table pilot-box-table">
                                         <thead>
                                           <tr>
+                                            {showSelectionCol && (
+                                              <th className="pilot-box-check-col">
+                                                Chọn
+                                              </th>
+                                            )}
                                             <th>#</th>
-                                            <th>Nhãn</th>
-                                            <th>Mặt</th>
-                                            <th>Quyết định</th>
-                                            <th>Tọa độ</th>
+                                            <th>Khung &amp; Định danh</th>
+                                            <th>Tọa độ &amp; Thuộc tính</th>
                                           </tr>
                                         </thead>
                                         <tbody>
-                                          {side.draft.boxes.map((box, idx) => (
-                                            <tr key={idx}>
-                                              <td className="pilot-mono">
-                                                {idx + 1}
-                                              </td>
-                                              <td className="pilot-mono">
-                                                {box.cls || "—"}
-                                              </td>
-                                              <td>{formatSide(box.side)}</td>
-                                              <td>
-                                                {formatBoxDecision(box.decision)}
-                                              </td>
-                                              <td className="pilot-mono">
-                                                {formatCoords(box.xy)}
-                                              </td>
-                                            </tr>
-                                          ))}
+                                          {side.draft.boxes.map((box) => {
+                                            const picked = isBoxPicked(
+                                              activeDisplayPicks,
+                                              side.key,
+                                              box.originalIndex,
+                                            );
+                                            const rejected = isRejectedDecision(
+                                              box.decision,
+                                            );
+                                            const rowClass = [
+                                              picked
+                                                ? isLockedMerged
+                                                  ? "is-picked-locked"
+                                                  : "is-picked"
+                                                : "",
+                                              rejected ? "is-rejected" : "",
+                                            ]
+                                              .filter(Boolean)
+                                              .join(" ");
+                                            const occHighlighted =
+                                              box.occ === true ||
+                                              (typeof box.occ === "number" &&
+                                                box.occ > 0) ||
+                                              (typeof box.occ === "string" &&
+                                                !["false", "no", "none", "0"].includes(
+                                                  box.occ.trim().toLowerCase(),
+                                                ));
+                                            const validState =
+                                              box.valid === false ||
+                                              (typeof box.valid === "string" &&
+                                                ["false", "invalid", "no"].includes(
+                                                  box.valid.trim().toLowerCase(),
+                                                ))
+                                                ? "is-danger"
+                                                : box.valid === true ||
+                                                    (typeof box.valid === "string" &&
+                                                      ["true", "valid", "yes"].includes(
+                                                        box.valid.trim().toLowerCase(),
+                                                      ))
+                                                  ? "is-ok"
+                                                  : "";
+                                            return (
+                                              <tr
+                                                key={`${side.key}-${box.originalIndex}`}
+                                                className={rowClass || undefined}
+                                              >
+                                                {showSelectionCol && (
+                                                  <td className="pilot-box-check-col">
+                                                    {isPending ? (
+                                                      <input
+                                                        type="checkbox"
+                                                        className="pilot-box-check"
+                                                        checked={picked}
+                                                        disabled={isSubmitting}
+                                                        aria-label={`Chọn khung #${box.originalIndex} ${side.title} (${box.id || box.cls || "khung"})`}
+                                                        onChange={() =>
+                                                          handleToggleBoxPick(
+                                                            side.key,
+                                                            box.originalIndex,
+                                                          )
+                                                        }
+                                                      />
+                                                    ) : picked ? (
+                                                      <span
+                                                        className="pilot-badge pilot-badge-ok"
+                                                        title="Khung được chọn trong bản ghép"
+                                                        aria-label="Đã chọn"
+                                                      >
+                                                        <Check
+                                                          size={10}
+                                                          aria-hidden="true"
+                                                        />
+                                                      </span>
+                                                    ) : (
+                                                      <span
+                                                        style={{
+                                                          color: "var(--pl-text-muted)",
+                                                        }}
+                                                      >
+                                                        —
+                                                      </span>
+                                                    )}
+                                                  </td>
+                                                )}
+                                                <td className="pilot-mono">
+                                                  #{box.originalIndex}
+                                                </td>
+                                                <td>
+                                                  <div className="pilot-box-main">
+                                                    <div className="pilot-box-top">
+                                                      <strong className="pilot-mono">
+                                                        {box.cls || "—"}
+                                                      </strong>
+                                                      <span className="pilot-badge">
+                                                        {formatSide(box.side)}
+                                                      </span>
+                                                      <span
+                                                        className={boxDecisionBadgeClass(
+                                                          box.decision,
+                                                        )}
+                                                      >
+                                                        {formatBoxDecision(box.decision)}
+                                                      </span>
+                                                    </div>
+                                                    <div className="pilot-box-sub pilot-mono">
+                                                      <span>
+                                                        ID: {box.id.trim() || "—"}
+                                                      </span>
+                                                      <span>
+                                                        {box.source !== null
+                                                          ? `Nguồn #${box.source}`
+                                                          : "Nguồn: null"}
+                                                      </span>
+                                                    </div>
+                                                  </div>
+                                                </td>
+                                                <td>
+                                                  <div className="pilot-box-main">
+                                                    <div className="pilot-box-xy pilot-mono">
+                                                      {formatCoords(box.xy)}
+                                                    </div>
+                                                    <div className="pilot-box-meta-row">
+                                                      <span
+                                                        className={`pilot-box-kv${
+                                                          box.new === "true" ? " is-accent" : ""
+                                                        }`}
+                                                      >
+                                                        Mới:{" "}
+                                                        <strong>
+                                                          {newLabel(box.new)}
+                                                        </strong>
+                                                      </span>
+                                                      <span
+                                                        className={`pilot-box-kv${
+                                                          occHighlighted
+                                                            ? " is-warn"
+                                                            : ""
+                                                        }`}
+                                                      >
+                                                        Che khuất:{" "}
+                                                        <strong>
+                                                          {formatOcc(box.occ)}
+                                                        </strong>
+                                                      </span>
+                                                      <span
+                                                        className={`pilot-box-kv${
+                                                          validState
+                                                            ? ` ${validState}`
+                                                            : ""
+                                                        }`}
+                                                      >
+                                                        Hợp lệ:{" "}
+                                                        <strong>
+                                                          {formatValid(box.valid)}
+                                                        </strong>
+                                                      </span>
+                                                      <span
+                                                        className={`pilot-box-kv pilot-mono${
+                                                          box.match.trim()
+                                                            ? " is-info"
+                                                            : ""
+                                                        }`}
+                                                      >
+                                                        Khớp:{" "}
+                                                        <strong>
+                                                          {box.match.trim() || "—"}
+                                                        </strong>
+                                                      </span>
+                                                    </div>
+                                                    <div className="pilot-box-note">
+                                                      Ghi chú:{" "}
+                                                      {box.notes.trim() || "—"}
+                                                    </div>
+                                                  </div>
+                                                </td>
+                                              </tr>
+                                            );
+                                          })}
                                         </tbody>
                                       </table>
                                     </div>
@@ -2073,14 +2956,15 @@ export function Pilot({ onReload }: PilotProps) {
                                         marginBottom: 4,
                                       }}
                                     >
-                                      Ghi chú
+                                      Ghi chú bản nháp (notes)
                                     </div>
                                     <p
                                       className={
                                         "pilot-notes-block" +
                                         (!side.draft.notes.trim()
                                           ? " pilot-notes-empty"
-                                          : "")
+                                          : "") +
+                                        (draftDiffMap.notes ? " is-diff" : "")
                                       }
                                     >
                                       {side.draft.notes.trim() || "Không có ghi chú."}
@@ -2111,14 +2995,80 @@ export function Pilot({ onReload }: PilotProps) {
                               <dt>Phương án chọn:</dt>
                               <dd>
                                 <strong>
-                                  {activeDecisionItem.decision.choice === "left"
-                                    ? `Bên trái (${activeDecisionItem.a})`
-                                    : `Bên phải (${activeDecisionItem.b})`}
+                                  {activeDecisionItem.decision.choice === "merged"
+                                    ? "Ghép từng khung"
+                                    : activeDecisionItem.decision.choice === "left"
+                                      ? `Bên trái (${activeDecisionItem.a})`
+                                      : `Bên phải (${activeDecisionItem.b})`}
                                 </strong>{" "}
                                 <span className="pilot-mono">
                                   ({activeDecisionItem.decision.choice})
                                 </span>
                               </dd>
+
+                              {activeDecisionItem.decision.choice === "merged" && (
+                                <>
+                                  <dt>Bản nền (trường ngoài khung):</dt>
+                                  <dd>
+                                    <strong>
+                                      {activeDecisionItem.decision.base === "right"
+                                        ? `Bên phải (${activeDecisionItem.b})`
+                                        : activeDecisionItem.decision.base === "left"
+                                          ? `Bên trái (${activeDecisionItem.a})`
+                                          : "—"}
+                                    </strong>{" "}
+                                    {activeDecisionItem.decision.base && (
+                                      <span className="pilot-mono">
+                                        ({activeDecisionItem.decision.base})
+                                      </span>
+                                    )}
+                                  </dd>
+
+                                  <dt>Khung đã chọn (picks):</dt>
+                                  <dd>
+                                    {(activeDecisionItem.decision.picks?.length ?? 0) ===
+                                    0 ? (
+                                      <span className="pilot-mono">
+                                        0 khung (picks: [])
+                                      </span>
+                                    ) : (
+                                      <div className="pilot-picks-list">
+                                        {(
+                                          activeDecisionItem.decision.picks ?? []
+                                        ).map(([side, idx], pickIdx) => {
+                                          const pickedBox = findDraftBox(
+                                            activeDecisionItem,
+                                            side,
+                                            idx,
+                                          );
+                                          return (
+                                            <span
+                                              key={`${side}-${idx}-${pickIdx}`}
+                                              className="pilot-badge pilot-badge-ok pilot-mono"
+                                            >
+                                              {side === "left" ? "Trái" : "Phải"} #
+                                              {idx}
+                                              {pickedBox
+                                                ? ` · ${
+                                                    pickedBox.id.trim() ||
+                                                    pickedBox.cls ||
+                                                    "khung"
+                                                  }${
+                                                    pickedBox.cls &&
+                                                    pickedBox.id.trim()
+                                                      ? ` (${pickedBox.cls})`
+                                                      : ""
+                                                  }`
+                                                : ""}
+                                            </span>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
+                                  </dd>
+                                </>
+                              )}
+
                               <dt>Lý do:</dt>
                               <dd>{activeDecisionItem.decision.reason}</dd>
                             </dl>
@@ -2152,8 +3102,8 @@ export function Pilot({ onReload }: PilotProps) {
                                     ? " is-selected"
                                     : ""
                                 }`}
-                                disabled={decisionSubmittingId === activeDecisionItem.id}
-                                onClick={() => updateActiveDraft({ choice: "left" })}
+                                disabled={isSubmitting}
+                                onClick={() => selectDecisionChoice("left")}
                               >
                                 <span className="pilot-choice-radio" aria-hidden="true" />
                                 <span className="pilot-choice-info">
@@ -2175,8 +3125,8 @@ export function Pilot({ onReload }: PilotProps) {
                                     ? " is-selected"
                                     : ""
                                 }`}
-                                disabled={decisionSubmittingId === activeDecisionItem.id}
-                                onClick={() => updateActiveDraft({ choice: "right" })}
+                                disabled={isSubmitting}
+                                onClick={() => selectDecisionChoice("right")}
                               >
                                 <span className="pilot-choice-radio" aria-hidden="true" />
                                 <span className="pilot-choice-info">
@@ -2188,7 +3138,126 @@ export function Pilot({ onReload }: PilotProps) {
                                   </span>
                                 </span>
                               </button>
+
+                              <button
+                                type="button"
+                                role="radio"
+                                aria-checked={activeDraft.choice === "merged"}
+                                className={`pilot-choice-card${
+                                  activeDraft.choice === "merged"
+                                    ? " is-selected"
+                                    : ""
+                                }`}
+                                disabled={isSubmitting}
+                                onClick={() => selectDecisionChoice("merged")}
+                              >
+                                <span className="pilot-choice-radio" aria-hidden="true" />
+                                <span className="pilot-choice-info">
+                                  <strong>Ghép từng khung</strong>
+                                  <span className="pilot-mono">
+                                    {activeDraft.choice === "merged"
+                                      ? `${activeDisplayPicks.length} khung (Trái ${leftPickedCount} · Phải ${rightPickedCount})`
+                                      : "Chọn từng ô ở hai bên"}
+                                  </span>
+                                </span>
+                              </button>
                             </div>
+
+                            {isMergeMode && (
+                              <div className="pilot-merge-config">
+                                <div className="pilot-merge-config-head">
+                                  <span className="pilot-merge-config-title">
+                                    Bản nền (giữ view, lý do, trạng thái, ghi chú ngoài khung)
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="pilot-btn pilot-btn-sm"
+                                    disabled={isSubmitting}
+                                    onClick={resetMergePicksToBase}
+                                  >
+                                    <RefreshCw size={12} aria-hidden="true" />
+                                    <span>Chọn lại theo bản nền</span>
+                                  </button>
+                                </div>
+
+                                <div
+                                  className="pilot-choice-row is-two-col"
+                                  role="radiogroup"
+                                  aria-label="Chọn bản nền cho quyết định ghép"
+                                >
+                                  <button
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={activeDraft.base === "left"}
+                                    className={`pilot-choice-card${
+                                      activeDraft.base === "left"
+                                        ? " is-selected"
+                                        : ""
+                                    }`}
+                                    disabled={isSubmitting}
+                                    onClick={() => selectMergeBase("left")}
+                                  >
+                                    <span
+                                      className="pilot-choice-radio"
+                                      aria-hidden="true"
+                                    />
+                                    <span className="pilot-choice-info">
+                                      <strong>
+                                        Bản nền trái ·{" "}
+                                        {activeDecisionItem.a || "Người 1"}
+                                      </strong>
+                                      <span className="pilot-mono">
+                                        {leftPickedCount} khung đang chọn từ trái
+                                      </span>
+                                    </span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={activeDraft.base === "right"}
+                                    className={`pilot-choice-card${
+                                      activeDraft.base === "right"
+                                        ? " is-selected"
+                                        : ""
+                                    }`}
+                                    disabled={isSubmitting}
+                                    onClick={() => selectMergeBase("right")}
+                                  >
+                                    <span
+                                      className="pilot-choice-radio"
+                                      aria-hidden="true"
+                                    />
+                                    <span className="pilot-choice-info">
+                                      <strong>
+                                        Bản nền phải ·{" "}
+                                        {activeDecisionItem.b || "Người 2"}
+                                      </strong>
+                                      <span className="pilot-mono">
+                                        {rightPickedCount} khung đang chọn từ phải
+                                      </span>
+                                    </span>
+                                  </button>
+                                </div>
+
+                                <div className="pilot-decision-hint">
+                                  Đánh dấu ô chọn ở bảng hai bên (bao gồm cả đề xuất bị từ chối). Chọn khung trùng nguồn số hoặc trùng ID sẽ tự thay thế khung cũ; bỏ chọn thủ công được phép và máy chủ sẽ kiểm tra liên kết match cùng đủ quyết định đề xuất.
+                                </div>
+
+                                {activeMergeWarnings.length > 0 && (
+                                  <div
+                                    className="pilot-alert pilot-alert-warn"
+                                    role="status"
+                                  >
+                                    <AlertTriangle size={15} aria-hidden="true" />
+                                    <div className="pilot-alert-body">
+                                      <strong>Lưu ý kiểm tra ghép khung:</strong>{" "}
+                                      {activeMergeWarnings.join(" ")}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            )}
 
                             <div className="pilot-field">
                               <label htmlFor="pilot-decision-reason">
@@ -2203,48 +3272,119 @@ export function Pilot({ onReload }: PilotProps) {
                                 required
                                 placeholder="Nêu rõ lý do chọn phương án này (ví dụ: khung chính xác hơn, đủ đối tượng bị che khuất, đúng quy ước nhãn)…"
                                 value={activeDraft.reason}
-                                disabled={decisionSubmittingId === activeDecisionItem.id}
-                                onChange={(e) =>
-                                  updateActiveDraft({ reason: e.target.value })
-                                }
+                                disabled={isSubmitting}
+                                onChange={(e) => updateActiveReason(e.target.value)}
                               />
                             </div>
 
-                            <div className="pilot-decision-actions">
-                              <span className="pilot-decision-hint">
-                                <Lock size={12} aria-hidden="true" />
-                                Quyết định sau khi lưu sẽ bị khóa vĩnh viễn và không thể chỉnh sửa.
-                              </span>
-                              <button
-                                type="submit"
-                                className="pilot-btn pilot-btn-primary"
-                                disabled={
-                                  decisionSubmittingId === activeDecisionItem.id ||
-                                  (activeDraft.choice !== "left" &&
-                                    activeDraft.choice !== "right") ||
-                                  !activeDraft.reason.trim()
-                                }
+                            {decisionActionError && (
+                              <div className="pilot-alert pilot-alert-danger" role="alert">
+                                <AlertCircle size={15} aria-hidden="true" />
+                                <div className="pilot-alert-body">
+                                  {decisionActionError}
+                                </div>
+                              </div>
+                            )}
+
+                            {isConfirming ? (
+                              <div
+                                className="pilot-confirm-box"
+                                role="region"
+                                aria-label="Xác nhận chốt quyết định vĩnh viễn"
                               >
-                                {decisionSubmittingId === activeDecisionItem.id ? (
-                                  <Loader2
-                                    size={14}
-                                    className="pilot-spin"
-                                    aria-hidden="true"
-                                  />
-                                ) : (
-                                  <CheckCircle2 size={14} aria-hidden="true" />
-                                )}
-                                <span>
-                                  {decisionSubmittingId === activeDecisionItem.id
-                                    ? "Đang lưu…"
-                                    : "Chốt quyết định"}
+                                <div className="pilot-confirm-head">
+                                  <AlertTriangle size={16} aria-hidden="true" />
+                                  <div>
+                                    <strong>
+                                      Xác nhận chốt vĩnh viễn quyết định này?
+                                    </strong>{" "}
+                                    Thao tác này không thể hoàn tác sau khi lưu.
+                                    <div style={{ marginTop: 4 }}>
+                                      Phương án:{" "}
+                                      <strong>
+                                        {activeDraft.choice === "merged"
+                                          ? `Ghép từng khung · ${activeDisplayPicks.length} khung (Trái ${leftPickedCount} · Phải ${rightPickedCount}) · Bản nền ${
+                                              activeDraft.base === "right"
+                                                ? `Bên phải (${activeDecisionItem.b || "Người 2"})`
+                                                : `Bên trái (${activeDecisionItem.a || "Người 1"})`
+                                            }`
+                                          : activeDraft.choice === "left"
+                                            ? `Bên trái (${activeDecisionItem.a || "Người 1"})`
+                                            : `Bên phải (${activeDecisionItem.b || "Người 2"})`}
+                                      </strong>
+                                    </div>
+                                  </div>
+                                </div>
+                                <div className="pilot-confirm-actions">
+                                  <button
+                                    type="button"
+                                    className="pilot-btn pilot-btn-sm"
+                                    disabled={isSubmitting}
+                                    onClick={() => setConfirmingDecisionId(null)}
+                                  >
+                                    Quay lại
+                                  </button>
+                                  <button
+                                    type="submit"
+                                    className="pilot-btn pilot-btn-primary pilot-btn-sm"
+                                    disabled={isSubmitting}
+                                  >
+                                    {isSubmitting ? (
+                                      <Loader2
+                                        size={14}
+                                        className="pilot-spin"
+                                        aria-hidden="true"
+                                      />
+                                    ) : (
+                                      <Lock size={13} aria-hidden="true" />
+                                    )}
+                                    <span>
+                                      {isSubmitting
+                                        ? "Đang lưu…"
+                                        : "Xác nhận chốt vĩnh viễn"}
+                                    </span>
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="pilot-decision-actions">
+                                <span className="pilot-decision-hint">
+                                  <Lock size={12} aria-hidden="true" />
+                                  Quyết định sau khi lưu sẽ bị khóa vĩnh viễn và không thể chỉnh sửa.
                                 </span>
-                              </button>
-                            </div>
+                                <button
+                                  type="submit"
+                                  className="pilot-btn pilot-btn-primary"
+                                  disabled={
+                                    isSubmitting ||
+                                    (activeDraft.choice !== "left" &&
+                                      activeDraft.choice !== "right" &&
+                                      activeDraft.choice !== "merged") ||
+                                    !activeDraft.reason.trim()
+                                  }
+                                >
+                                  {isSubmitting ? (
+                                    <Loader2
+                                      size={14}
+                                      className="pilot-spin"
+                                      aria-hidden="true"
+                                    />
+                                  ) : (
+                                    <CheckCircle2 size={14} aria-hidden="true" />
+                                  )}
+                                  <span>
+                                    {isSubmitting
+                                      ? "Đang lưu…"
+                                      : "Chốt quyết định"}
+                                  </span>
+                                </button>
+                              </div>
+                            )}
                           </form>
                         )}
                       </div>
-                    )}
+                      );
+                    })()}
                   </div>
                 )}
               </div>

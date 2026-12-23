@@ -8,7 +8,7 @@ from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from model import digest, load_project, parse_manifest
+from model import digest, load_project, parse_manifest, merged_record
 
 
 def stage(source, batch, root, *, calibration=False):
@@ -105,13 +105,29 @@ def verify_release(bundle, source):
             raise ValueError("Invalid locked bundle")
         for idx, (key, row) in enumerate(zip(items, selected)):
             decision = row["decision"]
+            pair = records[2 * idx : 2 * idx + 2]
+            expected_steps = (
+                ["independent_A", "independent_B"]
+                if items[key]["mode"] == "independent"
+                else ["step1", "reviewed"]
+            )
+            if any(
+                rec["label"].get("pair_id", rec["label"].get("image_id")) != key
+                or rec["label"]["annotation"]["step"] != step
+                for rec, step in zip(pair, expected_steps)
+            ):
+                raise ValueError("Incorrect source order")
+            selected_record = (
+                merged_record(items[key], pair, decision)
+                if decision["choice"] == "merged"
+                else pair[int(decision["choice"] == "right")]
+            )
             if (
                 row["id"] != key
                 or decision["name"] != key
                 or not decision["reason"].strip()
-                or decision["choice"] not in ("left", "right")
-                or row["record"]
-                != records[2 * idx + int(decision["choice"] == "right")]
+                or decision["choice"] not in ("left", "right", "merged")
+                or row["record"] != selected_record
                 or row["record"]["label"].get(
                     "pair_id", row["record"]["label"].get("image_id")
                 )

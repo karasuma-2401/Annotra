@@ -1,10 +1,19 @@
-import React, { useState, useEffect, createContext, useContext } from "react";
+import React, {
+  useState,
+  useEffect,
+  useId,
+  useRef,
+  createContext,
+  useContext,
+} from "react";
+import { createPortal } from "react-dom";
 import { Theme, Button, Progress } from "@radix-ui/themes";
 import {
   LogOut,
   Users,
   RefreshCw,
   ArrowRight,
+  ArrowLeftRight,
   Send,
   UserPlus,
   Search,
@@ -17,6 +26,8 @@ import {
   Lock,
   Sun,
   Moon,
+  Info,
+  X,
 } from "lucide-react";
 import "./team.css";
 import Insights from "./Insights";
@@ -145,6 +156,27 @@ type Row = {
   finished: string[];
 };
 
+type TransferSlot = {
+  name: string;
+  slot: 1 | 2;
+  requiredRole: "annotator" | "reviewer";
+};
+
+function unfinishedParticipants(row: Row): TransferSlot[] {
+  const list: TransferSlot[] = [];
+  if (row.a && !row.finished.includes(row.a)) {
+    list.push({ name: row.a, slot: 1, requiredRole: "annotator" });
+  }
+  if (row.b && !row.finished.includes(row.b)) {
+    list.push({
+      name: row.b,
+      slot: 2,
+      requiredRole: row.mode === "independent" ? "annotator" : "reviewer",
+    });
+  }
+  return list;
+}
+
 const roles: Record<string, string> = {
   both: "Gán và duyệt",
   annotator: "Gán nhãn",
@@ -162,9 +194,12 @@ export async function request(path: string, data?: unknown) {
     body: data ? JSON.stringify(data) : undefined,
     cache: "no-store",
   });
-  const result = await res.json();
-  if (!res.ok) throw Error(result.detail || "Thao tác chưa thành công");
-  return result;
+  if (!res.ok) {
+    const result = await res.json().catch(() => null);
+    throw Error(result?.detail || "Thao tác chưa thành công");
+  }
+  if (path === "release") return res.text();
+  return res.json();
 }
 
 export async function logout() {
@@ -378,6 +413,20 @@ function Dashboard() {
   const [loaded, setLoaded] = useState(false);
   const [filter, F] = useState("all");
   const [query, Q] = useState("");
+  const [transferRow, setTransferRow] = useState<Row | null>(null);
+  const [transferFrom, setTransferFrom] = useState("");
+  const [transferTo, setTransferTo] = useState("");
+  const [transferReason, setTransferReason] = useState("");
+  const [transferError, setTransferError] = useState("");
+
+  const transferDialogRef = useRef<HTMLDialogElement | null>(null);
+  const transferTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const rowIdPrefix = useId();
+  const transferTitleId = useId();
+  const transferDescId = useId();
+  const transferFromId = useId();
+  const transferToId = useId();
+  const transferReasonId = useId();
 
   const refresh = async () => {
     const res = await request("team");
@@ -440,6 +489,119 @@ function Dashboard() {
     if (row.id in copy) delete copy[row.id];
     else copy[row.id] = row.version;
     S(copy);
+  }
+
+  function openTransfer(row: Row, trigger: HTMLButtonElement | null) {
+    if (busy) return;
+    const participants = unfinishedParticipants(row);
+    if (!participants.length) return;
+    transferTriggerRef.current = trigger;
+    setTransferRow(row);
+    setTransferFrom(participants[0].name);
+    setTransferTo("");
+    setTransferReason("");
+    setTransferError("");
+  }
+
+  function closeTransfer() {
+    setTransferRow(null);
+    setTransferFrom("");
+    setTransferTo("");
+    setTransferReason("");
+    setTransferError("");
+    const trigger = transferTriggerRef.current;
+    transferTriggerRef.current = null;
+    if (trigger && trigger.isConnected) {
+      window.requestAnimationFrame(() => trigger.focus());
+    }
+  }
+
+  useEffect(() => {
+    const dialog = transferDialogRef.current;
+    if (!dialog) return;
+    if (transferRow) {
+      if (!dialog.open) {
+        if (typeof dialog.showModal === "function") {
+          dialog.showModal();
+        } else {
+          dialog.setAttribute("open", "");
+        }
+      }
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [transferRow]);
+
+  const transferParticipants = transferRow
+    ? unfinishedParticipants(transferRow)
+    : [];
+  const activeParticipant =
+    transferParticipants.find((p) => p.name === transferFrom) ??
+    transferParticipants[0] ??
+    null;
+  const transferCandidates =
+    transferRow && activeParticipant
+      ? members.filter(
+          (m) =>
+            m.name !== transferRow.a &&
+            m.name !== transferRow.b &&
+            eligible(m, activeParticipant.requiredRole),
+        )
+      : [];
+  const canSubmitTransfer =
+    !busy &&
+    !!transferRow &&
+    !!activeParticipant &&
+    transferCandidates.some((m) => m.name === transferTo) &&
+    transferReason.trim().length > 0;
+
+  async function submitTransfer(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!transferRow || busy) return;
+    const current = activeParticipant?.name || "";
+    const replacement = transferTo;
+    const reason = transferReason.trim();
+    if (!current) {
+      setTransferError("Vui lòng chọn thành viên chưa hoàn thành.");
+      return;
+    }
+    if (!transferCandidates.some((m) => m.name === replacement)) {
+      setTransferError("Vui lòng chọn thành viên thay thế hợp lệ.");
+      return;
+    }
+    if (!reason) {
+      setTransferError("Vui lòng nhập lý do chuyển giao.");
+      return;
+    }
+
+    const targetRow = transferRow;
+    setTransferError("");
+    let failed = false;
+    await run(async () => {
+      try {
+        await request("transfer/" + encodeURIComponent(targetRow.id), {
+          version: targetRow.version,
+          from: current,
+          to: replacement,
+          reason,
+        });
+      } catch (err) {
+        failed = true;
+        setTransferError(
+          err instanceof Error && err.message
+            ? err.message
+            : "Chuyển giao chưa thành công.",
+        );
+        throw err;
+      }
+      N(
+        `Đã chuyển giao mẫu ${targetRow.id} từ ${current} sang ${replacement}.`,
+      );
+      S({});
+    });
+    if (!failed) {
+      closeTransfer();
+    }
   }
 
   return (
@@ -751,11 +913,17 @@ function Dashboard() {
                   <th>Người 1</th>
                   <th>Người 2</th>
                   <th>Trạng thái</th>
+                  <th>Thao tác</th>
                 </tr>
               </thead>
               <tbody>
-                {visible.map((r) => {
+                {visible.map((r, rowIndex) => {
                   const isMarked = r.id in selected;
+                  const canTransfer =
+                    r.started &&
+                    r.finished.length < 2 &&
+                    unfinishedParticipants(r).length > 0;
+                  const rowIdCellId = `${rowIdPrefix}-${rowIndex}`;
                   const statusClass =
                     r.finished.length === 2
                       ? "is-done"
@@ -780,7 +948,11 @@ function Dashboard() {
                         (!r.started && !busy ? "is-selectable" : "")
                       }
                       onClick={(e) => {
-                        if ((e.target as HTMLElement).tagName === "INPUT") return;
+                        if (
+                          (e.target as HTMLElement).closest("input, button")
+                        ) {
+                          return;
+                        }
                         toggle(r);
                       }}
                     >
@@ -793,7 +965,9 @@ function Dashboard() {
                           onChange={() => toggle(r)}
                         />
                       </td>
-                      <td className="cell-id">{r.id}</td>
+                      <td id={rowIdCellId} className="cell-id">
+                        {r.id}
+                      </td>
                       <td className="cell-mode">
                         {r.mode === "independent" ? "Độc lập" : "Hai bước"}
                       </td>
@@ -816,6 +990,25 @@ function Dashboard() {
                           />
                           {statusText}
                         </span>
+                      </td>
+                      <td className="cell-action">
+                        {canTransfer ? (
+                          <button
+                            type="button"
+                            className="row-transfer-btn"
+                            disabled={busy}
+                            aria-haspopup="dialog"
+                            aria-describedby={rowIdCellId}
+                            title={`Chuyển giao mẫu ${r.id}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openTransfer(r, e.currentTarget);
+                            }}
+                          >
+                            <ArrowLeftRight size={13} aria-hidden="true" />
+                            <span>Chuyển giao</span>
+                          </button>
+                        ) : null}
                       </td>
                     </tr>
                   );
@@ -921,6 +1114,210 @@ function Dashboard() {
         </section>
       </div>
       </div>
+      {transferRow &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <dialog
+            ref={transferDialogRef}
+            className="transfer-dialog"
+            aria-labelledby={transferTitleId}
+            aria-describedby={transferDescId}
+            onCancel={(e) => {
+              e.preventDefault();
+              if (!busy) closeTransfer();
+            }}
+            onClose={() => {
+              if (!busy) closeTransfer();
+            }}
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !busy) {
+                closeTransfer();
+              }
+            }}
+          >
+            <div className="transfer-surface">
+              <div className="transfer-head">
+                <div className="transfer-head-title">
+                  <ArrowLeftRight size={15} aria-hidden="true" />
+                  <h2 id={transferTitleId}>Chuyển giao phân công</h2>
+                  <span className="transfer-id" title={transferRow.id}>
+                    {transferRow.id}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="transfer-close"
+                  aria-label="Đóng hộp thoại chuyển giao"
+                  title="Đóng (Esc)"
+                  disabled={busy}
+                  onClick={closeTransfer}
+                >
+                  <X size={15} aria-hidden="true" />
+                </button>
+              </div>
+
+              <form
+                className="transfer-form"
+                onSubmit={(e) => void submitTransfer(e)}
+                noValidate
+              >
+                <div className="transfer-body">
+                  <div className="transfer-meta">
+                    <span className="transfer-pill">
+                      {transferRow.mode === "independent"
+                        ? "Độc lập"
+                        : "Hai bước"}
+                    </span>
+                    <span className="transfer-pair">
+                      Người 1: <strong>{transferRow.a || "—"}</strong>
+                      {transferRow.a &&
+                        transferRow.finished.includes(transferRow.a) && (
+                          <span className="transfer-done-tag">Đã nộp</span>
+                        )}
+                    </span>
+                    <span className="transfer-pair">
+                      Người 2: <strong>{transferRow.b || "—"}</strong>
+                      {transferRow.b &&
+                        transferRow.finished.includes(transferRow.b) && (
+                          <span className="transfer-done-tag">Đã nộp</span>
+                        )}
+                    </span>
+                  </div>
+
+                  <div id={transferDescId} className="transfer-note">
+                    <Info size={14} aria-hidden="true" />
+                    <span>
+                      {transferRow.mode === "independent"
+                        ? "Quy trình độc lập (mù): người thay thế bắt đầu mới từ đầu để đảm bảo độc lập; lịch sử gốc vẫn được lưu giữ."
+                        : "Quy trình hai bước: bản nháp hiện tại sẽ được sao chép sang người thay thế để tiếp tục; lịch sử gốc vẫn được lưu giữ."}
+                    </span>
+                  </div>
+
+                  <div className="transfer-field">
+                    <label htmlFor={transferFromId}>
+                      Người chưa hoàn thành cần chuyển
+                    </label>
+                    <select
+                      id={transferFromId}
+                      value={activeParticipant?.name || ""}
+                      disabled={busy || transferParticipants.length <= 1}
+                      onChange={(e) => {
+                        setTransferFrom(e.target.value);
+                        setTransferTo("");
+                        setTransferError("");
+                      }}
+                    >
+                      {transferParticipants.map((p) => (
+                        <option key={p.name} value={p.name}>
+                          {p.name} (Người {p.slot} ·{" "}
+                          {p.requiredRole === "reviewer"
+                            ? "Duyệt"
+                            : "Gán nhãn"}
+                          )
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="transfer-field">
+                    <div className="transfer-label-row">
+                      <label htmlFor={transferToId}>Thành viên thay thế</label>
+                      {activeParticipant && (
+                        <small className="transfer-role-req">
+                          Vai trò:{" "}
+                          {activeParticipant.requiredRole === "reviewer"
+                            ? "Duyệt / Gán và duyệt"
+                            : "Gán nhãn / Gán và duyệt"}
+                        </small>
+                      )}
+                    </div>
+                    <select
+                      id={transferToId}
+                      value={transferTo}
+                      disabled={busy || !transferCandidates.length}
+                      required
+                      onChange={(e) => {
+                        setTransferTo(e.target.value);
+                        setTransferError("");
+                      }}
+                    >
+                      <option value="">
+                        {transferCandidates.length
+                          ? "Chọn thành viên thay thế…"
+                          : "Không có thành viên phù hợp"}
+                      </option>
+                      {transferCandidates.map((m) => (
+                        <option key={m.name} value={m.name}>
+                          {m.name} ({roles[m.role] || m.role})
+                        </option>
+                      ))}
+                    </select>
+                    {!transferCandidates.length && (
+                      <small className="transfer-hint">
+                        Cần thành viên đang hoạt động, đã kích hoạt, đúng vai
+                        trò và không thuộc cặp hiện tại.
+                      </small>
+                    )}
+                  </div>
+
+                  <div className="transfer-field">
+                    <label htmlFor={transferReasonId}>Lý do chuyển giao</label>
+                    <textarea
+                      id={transferReasonId}
+                      rows={3}
+                      required
+                      maxLength={500}
+                      disabled={busy}
+                      placeholder="Nhập lý do chuyển giao để lưu nhật ký kiểm toán…"
+                      value={transferReason}
+                      onChange={(e) => {
+                        setTransferReason(e.target.value);
+                        if (transferError) setTransferError("");
+                      }}
+                    />
+                  </div>
+
+                  {transferError && (
+                    <div className="transfer-error" role="alert">
+                      <AlertCircle size={14} aria-hidden="true" />
+                      <span>{transferError}</span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="transfer-footer">
+                  <button
+                    type="button"
+                    className="transfer-cancel"
+                    disabled={busy}
+                    onClick={closeTransfer}
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="submit"
+                    className="transfer-submit"
+                    disabled={!canSubmitTransfer}
+                  >
+                    {busy ? (
+                      <Loader2
+                        size={14}
+                        className="rp-spin"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <ArrowLeftRight size={14} aria-hidden="true" />
+                    )}
+                    <span>
+                      {busy ? "Đang chuyển giao…" : "Xác nhận chuyển giao"}
+                    </span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </dialog>,
+          document.body,
+        )}
     </div>
   );
 }

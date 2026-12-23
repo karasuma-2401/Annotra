@@ -120,14 +120,16 @@ async function api(path: string, body?: unknown) {
       detail,
     );
   }
-  return path.startsWith("/image/")
-    ? URL.createObjectURL(await res.blob())
-    : res.json();
+  if (path.startsWith("/image/")) return URL.createObjectURL(await res.blob());
+  if (path === "/export") return res.text();
+  return res.json();
 }
 
 function download(value: unknown, name: string) {
+  const text =
+    typeof value === "string" ? value : JSON.stringify(value, null, 2);
   const url = URL.createObjectURL(
-    new Blob([JSON.stringify(value, null, 2)], { type: "application/json" }),
+    new Blob([text], { type: "application/json" }),
   );
   const link = document.createElement("a");
   link.href = url;
