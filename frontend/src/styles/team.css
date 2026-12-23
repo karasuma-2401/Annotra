@@ -46,7 +46,7 @@
   font: inherit;
   font-size: 11.5px;
   font-weight: 500;
-  line-height: 1;
+  line-height: 1.2;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -369,7 +369,7 @@
 
 .desk-summary-alert:hover,
 .desk-summary-alert.is-active {
-  background: var(--warn-border);
+  background: var(--warn-soft-hover, rgba(217, 130, 0, 0.2));
   border-color: var(--warn);
 }
 
@@ -758,12 +758,13 @@
   height: 24px;
   padding: 0 8px;
   border-radius: var(--radius-xs, 4px);
-  border: 1px solid var(--border, #dce2ea);
-  background: transparent;
-  color: var(--ink-2, #475467);
+  border: 1px solid var(--border-strong, #c5cedb);
+  background: var(--bg-base, #f3f5f8);
+  color: var(--ink, #111827);
   font: inherit;
   font-size: 11.5px;
   font-weight: 500;
+  line-height: 1.2;
   cursor: pointer;
   flex-shrink: 0;
   transition:
@@ -885,10 +886,22 @@
   color: var(--ink-2, #475467);
   font-size: 11px;
   font-weight: 600;
+  line-height: 1.35;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   border-bottom: 1px solid var(--border-strong, #c5cedb);
-  box-shadow: var(--table-head-shadow);
+  box-shadow:
+    inset 0 -1px 0 var(--border-strong, #c5cedb),
+    var(--table-head-shadow);
+}
+
+.desk th:last-child {
+  right: 0;
+  z-index: 3;
+  box-shadow:
+    inset 0 -1px 0 var(--border-strong, #c5cedb),
+    inset 1px 0 0 var(--border, #dce2ea),
+    -6px 0 10px -8px rgba(15, 23, 42, 0.18);
 }
 
 .desk tbody tr {
@@ -926,7 +939,7 @@
 }
 
 .desk tbody tr.is-requested:hover {
-  background: var(--warn-border);
+  background: var(--warn-soft-hover, rgba(217, 130, 0, 0.2));
 }
 
 .cell-id {
@@ -1008,11 +1021,15 @@
   background: var(--warn);
 }
 
+.desk td:has(.row-status-stack) {
+  white-space: normal;
+}
+
 .row-status-stack {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: nowrap;
+  gap: 4px 6px;
+  flex-wrap: wrap;
 }
 
 .row-request-badge {
@@ -1036,8 +1053,63 @@
 }
 
 .cell-action {
+  position: sticky;
+  right: 0;
+  z-index: 1;
   width: 1%;
   padding-right: 14px;
+  background: var(--bg-surface, #ffffff);
+  box-shadow:
+    inset 1px 0 0 var(--border, #dce2ea),
+    -6px 0 10px -8px rgba(15, 23, 42, 0.16);
+  transition: background-color 0.08s ease;
+}
+
+.desk tbody tr:nth-child(even) .cell-action {
+  background: var(--bg-subtle, #f7f9fc);
+}
+
+.desk tbody tr:hover .cell-action,
+.desk tbody tr.is-selectable:hover .cell-action {
+  background: var(--bg-hover, #edf1f6);
+}
+
+.desk tbody tr.marked .cell-action {
+  background: color-mix(
+    in srgb,
+    var(--accent-solid) 10%,
+    var(--bg-surface, #ffffff)
+  );
+}
+
+.desk tbody tr.marked:hover .cell-action {
+  background: color-mix(
+    in srgb,
+    var(--accent-solid) 16%,
+    var(--bg-surface, #ffffff)
+  );
+}
+
+.desk tbody tr.is-requested .cell-action {
+  background: color-mix(in srgb, var(--warn) 11%, var(--bg-surface, #ffffff));
+}
+
+.desk tbody tr.is-requested:hover .cell-action {
+  background: color-mix(in srgb, var(--warn) 20%, var(--bg-surface, #ffffff));
+}
+
+:root[data-theme="dark"] .desk th:last-child,
+:root[data-theme="dark"] .cell-action {
+  box-shadow:
+    inset 1px 0 0 var(--border, #252a33),
+    -8px 0 12px -8px rgba(0, 0, 0, 0.45);
+}
+
+:root[data-theme="dark"] .desk th:last-child {
+  box-shadow:
+    inset 0 -1px 0 var(--border-strong, #434c5e),
+    inset 1px 0 0 var(--border, #252a33),
+    -8px 0 12px -8px rgba(0, 0, 0, 0.45);
 }
 
 .cell-actions {
@@ -1056,7 +1128,7 @@
   font: inherit;
   font-size: 11.5px;
   font-weight: 500;
-  line-height: 1;
+  line-height: 1.2;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1095,9 +1167,9 @@
 }
 
 .row-workflow-btn.is-requested:hover:not(:disabled) {
-  background: var(--warn-border);
+  background: var(--warn-soft-hover, rgba(217, 130, 0, 0.2));
   border-color: var(--warn);
-  color: var(--ink, #111827);
+  color: var(--warn-ink);
 }
 
 .row-workflow-btn:disabled {
@@ -1117,11 +1189,11 @@
   border-radius: var(--radius-xs, 4px);
   border: 1px solid var(--border-strong, #c5cedb);
   background: var(--bg-surface, #ffffff);
-  color: var(--ink-2, #475467);
+  color: var(--ink, #111827);
   font: inherit;
   font-size: 11.5px;
   font-weight: 500;
-  line-height: 1;
+  line-height: 1.2;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1134,12 +1206,17 @@
 }
 
 .row-transfer-btn svg {
+  color: var(--ink-2, #475467);
   flex-shrink: 0;
 }
 
 .row-transfer-btn:hover:not(:disabled) {
   background: var(--accent-soft);
   border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+
+.row-transfer-btn:hover:not(:disabled) svg {
   color: var(--accent-text);
 }
 
@@ -1508,7 +1585,7 @@
   cursor: not-allowed;
 }
 
-.transfer-dialog :is(button, select, textarea):focus-visible {
+.transfer-dialog :is(button, input, select, textarea):focus-visible {
   outline: 2px solid var(--accent-text);
   outline-offset: 1px;
   box-shadow: 0 0 0 3px var(--focus-ring);
@@ -1597,6 +1674,50 @@
   }
 }
 
+@media (max-width: 1380px) {
+  .desk-header {
+    padding: 0 16px;
+    gap: 10px;
+  }
+  .split {
+    grid-template-columns: 280px minmax(0, 1fr);
+    gap: 12px;
+    padding: 12px 16px 14px;
+  }
+  .desk th,
+  .desk td {
+    padding: 9px 10px;
+  }
+  .desk th:first-child,
+  .desk td:first-child {
+    width: 36px;
+    padding-left: 12px;
+    padding-right: 4px;
+  }
+  .cell-action {
+    padding-right: 12px;
+  }
+}
+
+@media (max-width: 1160px) {
+  .desk-header {
+    padding: 0 12px;
+    gap: 8px;
+  }
+  .desk-context {
+    display: none;
+  }
+  .desk-summary {
+    gap: 6px;
+  }
+  .desk-summary span {
+    padding: 3px 7px;
+  }
+  .desk-header-actions {
+    gap: 6px;
+  }
+}
+
 @media (max-width: 960px) {
   .split {
     grid-template-columns: 260px minmax(0, 1fr);
@@ -1660,5 +1781,22 @@
   .transfer-cancel,
   .transfer-submit {
     flex: 1 1 auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-toggle-btn,
+  .desk-btn,
+  .desk-summary-alert,
+  .person,
+  .person-toggle,
+  .desk tbody tr,
+  .cell-action,
+  .row-workflow-btn,
+  .row-transfer-btn,
+  .transfer-cancel,
+  .transfer-submit,
+  .work-footer {
+    transition: none;
   }
 }

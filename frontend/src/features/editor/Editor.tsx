@@ -592,7 +592,8 @@ export function Editor(p: Props) {
         return;
       }
       const k = e.key.toLowerCase();
-      if (e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (e.metaKey || e.altKey) return;
+      if (e.key === "?" && !e.ctrlKey) {
         e.preventDefault();
         setHelpOpen((open) => !open);
         return;
@@ -834,7 +835,9 @@ export function Editor(p: Props) {
               active={p.left}
               click={p.toggle}
             />
-            <strong className="task-id">{t.id}</strong>
+            <strong className="task-id" title={t.id}>
+              {t.id}
+            </strong>
             <span className="meta-tag">{t.ontology}</span>
             <small className="meta-step">
               {t.step === "reviewed"

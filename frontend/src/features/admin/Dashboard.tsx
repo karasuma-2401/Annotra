@@ -732,7 +732,7 @@ export function Dashboard() {
                             onChange={() => toggle(r)}
                           />
                         </td>
-                        <td id={rowIdCellId} className="cell-id">
+                        <td id={rowIdCellId} className="cell-id" title={r.id}>
                           {r.id}
                         </td>
                         <td className="cell-mode">

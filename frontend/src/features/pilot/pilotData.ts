@@ -1,3 +1,4 @@
+import { asNumber, asString, isRecord } from "../../shared/values";
 import {
   type BoxAttrValue,
   type Draft,
@@ -59,25 +60,6 @@ const SIDE_LABELS: Record<string, string> = {
   left: "Trái",
   right: "Phải",
 };
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function asString(value: unknown): string {
-  if (typeof value === "string") return value;
-  if (typeof value === "number" && Number.isFinite(value)) return String(value);
-  return "";
-}
-
-function asNumber(value: unknown): number {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "string" && value.trim() !== "") {
-    const parsed = Number(value);
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  return 0;
-}
 
 export function asNullableNumber(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value)) return value;
@@ -218,12 +200,6 @@ export function formatCoords(xy: number[]): string {
   );
 }
 
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
 export function formatTime(date: Date): string {
   return new Intl.DateTimeFormat("vi-VN", {
     hour: "2-digit",
@@ -231,13 +207,6 @@ export function formatTime(date: Date): string {
     second: "2-digit",
     hour12: false,
   }).format(date);
-}
-
-export function makeTimestampSlug(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(
-    date.getHours(),
-  )}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
 }
 
 export function readFileText(file: File): Promise<string> {
@@ -252,26 +221,6 @@ export function readFileText(file: File): Promise<string> {
       reject(new Error("Không thể đọc nội dung tệp đã chọn."));
     reader.readAsText(file);
   });
-}
-
-export function triggerJsonDownload(
-  jsonText: string,
-  filename: string,
-): number {
-  const blob = new Blob([jsonText], { type: "application/json;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.rel = "noopener";
-  link.style.display = "none";
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  window.setTimeout(() => {
-    URL.revokeObjectURL(url);
-  }, 1500);
-  return blob.size;
 }
 
 export function extractErrorMessage(

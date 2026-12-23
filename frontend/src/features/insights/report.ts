@@ -1,3 +1,4 @@
+import { asNumber, asString, isRecord } from "../../shared/values";
 export type Stage = "unassigned" | "todo" | "draft" | "review" | "done";
 
 export interface InsightRow {
@@ -148,7 +149,19 @@ const ACTION_LABELS: Record<string, string> = {
   reassign: "Điều chuyển",
   submit: "Nộp bài",
   save: "Lưu nháp",
-  review: "Duyệt",
+  review: "Sẵn sàng duyệt",
+  review_start: "Bắt đầu duyệt",
+  review_seed: "Tạo nháp duyệt",
+  transfer: "Chuyển giao",
+  recall: "Thu hồi",
+  return: "Trả về sửa",
+  request: "Yêu cầu mở khóa",
+  deny: "Từ chối mở khóa",
+  reopen1: "Mở lại bước 1",
+  reopen2: "Mở lại bước 2",
+  fork1: "Tạo phiên bản từ bước 1",
+  fork2: "Tạo phiên bản từ bước 2",
+  resolve: "Chốt quyết định",
   approve: "Phê duyệt",
   reject: "Từ chối",
   login: "Đăng nhập",
@@ -162,29 +175,10 @@ const ACTION_LABELS: Record<string, string> = {
   export: "Xuất dữ liệu",
 };
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function asString(value: unknown): string {
-  if (typeof value === "string") return value;
-  if (typeof value === "number" && Number.isFinite(value)) return String(value);
-  return "";
-}
-
 function asNullableString(value: unknown): string | null {
   if (value === null || value === undefined) return null;
   const text = asString(value).trim();
   return text.length > 0 ? text : null;
-}
-
-function asNumber(value: unknown): number {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "string" && value.trim() !== "") {
-    const parsed = Number(value);
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  return 0;
 }
 
 function asStage(value: unknown): Stage {
@@ -318,12 +312,6 @@ export function formatTimeShort(date: Date): string {
   }).format(date);
 }
 
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
 export function slugifyFilePart(input: string): string {
   const cleaned = input
     .normalize("NFKD")
@@ -332,33 +320,6 @@ export function slugifyFilePart(input: string): string {
     .replace(/^-+|-+$/g, "")
     .toLowerCase();
   return cleaned || "pilot";
-}
-
-export function makeTimestampSlug(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(
-    date.getDate(),
-  )}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
-}
-
-export function triggerJsonBlobDownload(
-  jsonText: string,
-  filename: string,
-): number {
-  const blob = new Blob([jsonText], { type: "application/json;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.rel = "noopener";
-  link.style.display = "none";
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  window.setTimeout(() => {
-    URL.revokeObjectURL(url);
-  }, 1500);
-  return blob.size;
 }
 
 export function formatDecisionLabel(key: string): string {

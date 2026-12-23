@@ -214,7 +214,9 @@ export function App() {
           task={current}
           flush={async () => await flush.current()}
         />
-        <strong className="header-actor">{actor}</strong>
+        <strong className="header-actor" title={actor}>
+          {actor}
+        </strong>
         <button
           type="button"
           className="ghost-btn"
@@ -270,7 +272,9 @@ export function App() {
                   className={"queue-item" + (current === t.id ? " active" : "")}
                 >
                   <span className={"state-dot " + t.state} aria-hidden="true" />
-                  <span className="queue-id">{t.id}</span>
+                  <span className="queue-id" title={t.id}>
+                    {t.id}
+                  </span>
                   {t.returned && (
                     <span
                       className="ws-returned-pill"

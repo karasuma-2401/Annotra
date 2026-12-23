@@ -24,7 +24,7 @@
 
   --ink: #111827;
   --ink-2: #475467;
-  --ink-3: #667085;
+  --ink-3: #5a6478;
   --dot-muted: #98a2b3;
 
   --accent-solid: #c75121;
@@ -42,8 +42,9 @@
   --ok-soft: rgba(21, 128, 82, 0.1);
   --ok-border: rgba(21, 128, 82, 0.3);
   --warn: #c47600;
-  --warn-ink: #8a5100;
+  --warn-ink: #7c4700;
   --warn-soft: rgba(217, 130, 0, 0.11);
+  --warn-soft-hover: rgba(217, 130, 0, 0.2);
   --warn-border: rgba(217, 130, 0, 0.36);
   --info: #1d66c2;
   --info-ink: #16519c;
@@ -102,17 +103,17 @@
   --progress-track: #262b34;
 
   --border: #252a33;
-  --border-strong: #373e4c;
-  --border-hover: #50596a;
+  --border-strong: #434c5e;
+  --border-hover: #606c82;
 
   --ink: #f1f3f7;
   --ink-2: #b4bcc9;
   --ink-3: #8c95a6;
   --dot-muted: #525a69;
 
-  --accent-solid: #c75121;
-  --accent-solid-hover: #d85d2a;
-  --accent-solid-active: #b3461a;
+  --accent-solid: #b74715;
+  --accent-solid-hover: #c75121;
+  --accent-solid-active: #a13c11;
   --accent-text: #f19066;
   --accent-text-strong: #f7ab87;
   --accent-soft: rgba(216, 93, 42, 0.14);
@@ -127,6 +128,7 @@
   --warn: #e6ae4f;
   --warn-ink: #f3c87c;
   --warn-soft: rgba(230, 174, 79, 0.14);
+  --warn-soft-hover: rgba(230, 174, 79, 0.24);
   --warn-border: rgba(230, 174, 79, 0.36);
   --info: #70aaf0;
   --info-ink: #96c4f8;
@@ -224,10 +226,10 @@ select option {
 }
 
 /* Shared interactive primitives */
-.app :is(button, summary, input[type="checkbox"]):focus-visible,
-.desk :is(button, summary, input[type="checkbox"]):focus-visible,
-.entry :is(button, summary, input[type="checkbox"]):focus-visible,
-.help-popover :is(button):focus-visible {
+.app :is(button, summary, a, input[type="checkbox"]):focus-visible,
+.desk :is(button, summary, a, input[type="checkbox"]):focus-visible,
+.entry :is(button, summary, a, input[type="checkbox"]):focus-visible,
+.help-popover :is(button, a):focus-visible {
   outline: 2px solid var(--accent-text);
   outline-offset: 2px;
   box-shadow: 0 0 0 4px var(--focus-ring);
@@ -264,9 +266,9 @@ select option {
   box-shadow: none;
 }
 
-.app :is(input:not([type="checkbox"]), select):focus-visible,
-.desk :is(input:not([type="checkbox"]), select):focus-visible,
-.entry :is(input:not([type="checkbox"]), select):focus-visible {
+.app :is(input:not([type="checkbox"]), select, textarea):focus-visible,
+.desk :is(input:not([type="checkbox"]), select, textarea):focus-visible,
+.entry :is(input:not([type="checkbox"]), select, textarea):focus-visible {
   outline: 2px solid transparent;
   border-color: var(--accent-text);
   box-shadow: 0 0 0 3px var(--focus-ring);
@@ -460,7 +462,7 @@ select option {
   gap: 6px;
   font: inherit;
   font-size: 12px;
-  line-height: 1;
+  line-height: 1.2;
   border-radius: var(--radius-xs);
   border: 1px solid transparent;
   background: transparent;
@@ -505,7 +507,7 @@ select option {
 .danger-btn {
   height: 28px;
   padding: 0 8px;
-  color: var(--danger);
+  color: var(--danger-ink);
   font-weight: 500;
 }
 
@@ -889,7 +891,7 @@ select option {
   font: inherit;
   font-size: 11.5px;
   font-weight: 500;
-  line-height: 1;
+  line-height: 1.2;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -977,9 +979,10 @@ select option {
 .task-notice-label {
   font-size: 10.5px;
   font-weight: 700;
+  line-height: 1.25;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  padding: 1px 6px;
+  padding: 2px 6px;
   border-radius: var(--radius-xs);
   background: var(--bg-surface);
   border: 1px solid var(--warn-border);
@@ -1003,7 +1006,7 @@ select option {
   font: inherit;
   font-size: 11.5px;
   font-weight: 600;
-  line-height: 1;
+  line-height: 1.2;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1023,9 +1026,9 @@ select option {
 }
 
 .task-notice-btn:hover:not(:disabled) {
-  background: var(--warn-border);
+  background: var(--warn-soft-hover);
   border-color: var(--warn);
-  color: var(--ink);
+  color: var(--warn-ink);
 }
 
 .task-notice-btn:disabled {
@@ -1374,17 +1377,21 @@ select option {
 }
 
 .caption-btn {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 1px solid transparent;
   border-radius: var(--radius-xs);
   background: transparent;
-  color: var(--ink-3);
+  color: var(--ink-2);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .caption-btn svg {
@@ -1394,6 +1401,7 @@ select option {
 
 .caption-btn:hover {
   background: var(--bg-hover);
+  border-color: var(--border-strong);
   color: var(--ink);
 }
 
@@ -1472,12 +1480,13 @@ select option {
   height: 26px;
   padding: 0 8px 0 7px;
   border-radius: var(--radius-xs);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   background: var(--bg-base);
   color: var(--ink-2);
   font: inherit;
   font-size: 12px;
   font-weight: 500;
+  line-height: 1.2;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1490,7 +1499,7 @@ select option {
 
 .palette-btn:hover {
   background: var(--bg-hover);
-  border-color: var(--border-strong);
+  border-color: var(--border-hover);
   color: var(--ink);
 }
 
@@ -1618,7 +1627,7 @@ select option {
   font: inherit;
   font-size: 11.5px;
   font-weight: 500;
-  line-height: 1;
+  line-height: 1.2;
   white-space: nowrap;
   cursor: pointer;
   transition:
@@ -1659,7 +1668,7 @@ select option {
 }
 
 .recovery-btn.is-warn:hover:not(:disabled) {
-  background: var(--warn-border);
+  background: var(--warn-soft-hover);
   border-color: var(--warn);
 }
 
@@ -2051,13 +2060,36 @@ select option {
   }
 }
 
-/* Compact Laptop & Tablet Breakpoints */
-@media (max-width: 1240px) {
+/* Compact Laptop & Tablet Breakpoints (1280x720 / 1366x768) */
+@media (max-width: 1380px) {
+  .queue {
+    flex-basis: 208px;
+  }
   .inspector {
     flex-basis: 264px;
   }
+  .editor-bar {
+    gap: 5px 6px;
+    padding: 4px 8px;
+  }
+  .task-id {
+    max-width: 136px;
+  }
   .palette-hint {
     display: none;
+  }
+}
+
+@media (max-width: 1120px) {
+  .app-header {
+    gap: 7px;
+    padding: 0 10px;
+  }
+  .progress-track {
+    width: 68px;
+  }
+  .header-actor {
+    max-width: 104px;
   }
 }
 
@@ -2093,5 +2125,26 @@ select option {
   .app-context,
   .app-header .rp-divider {
     display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rp-spin {
+    animation: none;
+  }
+  .app button.rt-Button,
+  .desk button.rt-Button,
+  .entry button.rt-Button,
+  .icon-btn,
+  .ghost-btn,
+  .nav-btn,
+  .danger-btn,
+  .editor-wf-btn,
+  .task-notice-btn,
+  .recovery-btn,
+  .palette-btn,
+  .caption-btn,
+  .viewer {
+    transition: none;
   }
 }
