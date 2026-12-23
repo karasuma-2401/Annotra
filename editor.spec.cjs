@@ -5,10 +5,19 @@ test("draw and save", async ({ page }) => {
   test.setTimeout(90000);
   await setup(page);
   await expect(page.locator(".photo")).toHaveCount(2);
+  const panels = page.locator(".viewer");
+  await expect(panels.first()).toHaveAttribute("data-side", "before");
+  await expect(panels.last()).toHaveAttribute("data-side", "after");
+  expect((await panels.first().boundingBox()).x).toBeLessThan(
+    (await panels.last().boundingBox()).x,
+  );
   await page.screenshot({ path: "private/preview.png" });
   await page.getByRole("button", { name: "Sau", exact: true }).click();
   await expect(page.locator(".task-id")).not.toHaveText("R2561");
+  await expect(page.locator(".task-id")).toHaveText(/.+/);
+  await expect(page.locator(".viewer[data-side=before] .photo")).toBeVisible();
   await page.keyboard.press("b");
+  await expect(page.locator(".photo.draw")).toHaveCount(2);
   let r = await page.locator(".photo").first().boundingBox();
   await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
   await page.mouse.down();

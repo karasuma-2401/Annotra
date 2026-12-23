@@ -97,6 +97,7 @@ interface AdminDecision {
 }
 
 interface DecisionItem {
+  parents?: number[];
   id: string;
   mode: string;
   batch: string;
@@ -530,6 +531,7 @@ function normalizeDecisionsPayload(raw: unknown): DecisionItem[] {
     batch: asString(entry.batch),
     a: asString(entry.a),
     b: asString(entry.b),
+    parents: Array.isArray(entry.parents) ? entry.parents.map(Number) : undefined,
     left: normalizeDraft(entry.left),
     right: normalizeDraft(entry.right),
     decision: normalizeDecision(entry.decision),
@@ -1363,7 +1365,7 @@ export function Pilot({ onReload }: PilotProps) {
           `/api/decisions/${encodeURIComponent(id)}`,
           {
             method: "POST",
-            body: payload,
+            body: { ...payload, parents: activeDecisionItem.parents },
           },
         );
         const fallbackDecision: AdminDecision =

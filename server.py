@@ -12,7 +12,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from database import studio_engine
 from model import Draft, check, classes, digest, load_project, render
 from storage import Bucket, cloud_config
-from team import jobs, register
+from team import audit, jobs, register
+from workflow import append_draft, current, notice, review_data, trail
 
 host = cloud_config()
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -86,24 +87,18 @@ def queue(u=actor_dependency):
         mine = conn.execute(
             sa.select(jobs).where(j.project == project, sa.or_(j.a == u, j.b == u))
         ).all()
-        # A submission is immutable. Only fetch the current user's revisions
-        # and the completed first steps that actually unlock their reviews.
         state = {
-            (r.key, r.actor): bool(r.submitted)
+            (r.key, r.actor): r.final
             for r in conn.execute(
-                sa.select(
-                    c.key,
-                    c.actor,
-                    sa.func.max(sa.cast(c.final, sa.Integer)).label("submitted"),
-                )
+                sa.select(c.key, c.actor, c.final)
                 .join_from(
                     events, jobs, sa.and_(j.project == c.project, j.key == c.key)
                 )
                 .where(
                     c.project == project,
+                    current(events),
                     sa.or_(c.actor == u, sa.and_(j.b == u, c.actor == j.a, c.final)),
                 )
-                .group_by(c.key, c.actor)
             )
         }
         tasks = []
@@ -130,15 +125,35 @@ def queue(u=actor_dependency):
 
 @app.get("/api/task/{key}")
 def task(key: str, u=actor_dependency):
-    with db.connect() as conn:
+    with db.begin() as conn:
         it, step, last, prev = assignment(conn, key, u)
+        if prev:
+            conn.execute(
+                jobs.update()
+                .where(j.project == project, j.key == key, j.b == u)
+                .values(started=True)
+            )
+            it, step, last, prev = assignment(conn, key, u)
+        rows = trail(conn, audit, project, key)
+        if prev and not any(
+            r.action == "review_start"
+            and r.payload.get("parent") == [it["first"], prev.rev]
+            for r in rows
+        ):
+            conn.execute(
+                audit.insert().values(
+                    project=project,
+                    actor=u,
+                    at=time.time(),
+                    action="review_start",
+                    payload={"name": key, "parent": [it["first"], prev.rev]},
+                )
+            )
         props = it.get("proposals", [])
         data = (
             last.data
             if last
-            else dict(
-                prev.data, seconds=0, pause=0, scanned=False, reason="", revealed=False
-            )
+            else review_data(prev.data)
             if prev
             else Draft(
                 boxes=[
@@ -157,6 +172,7 @@ def task(key: str, u=actor_dependency):
         return {
             "id": key,
             "step": step,
+            "notice": notice(rows, u) if not (last and last.final) else "",
             "classes": classes(it["ontology"]),
             "ontology": it["ontology"],
             "sizes": {s: v["size"] for s, v in it["images"].items()},
@@ -223,6 +239,34 @@ def save(key: str, rev: int, submit: bool, d: Draft, u=actor_dependency):
                     final=submit,
                 )
             )
+            if submit and _step == "step1":
+                reviewer = conn.scalar(
+                    sa.select(j.b).where(j.project == project, j.key == key)
+                )
+                prior = conn.scalar(
+                    sa.select(sa.func.max(c.rev)).where(
+                        c.project == project, c.key == key, c.actor == reviewer
+                    )
+                )
+                if prior:
+                    conn.execute(
+                        audit.insert().values(
+                            project=project,
+                            actor=u,
+                            at=time.time(),
+                            action="review_seed",
+                            payload={"name": key, "target": [reviewer, prior + 1]},
+                        )
+                    )
+                    append_draft(
+                        conn,
+                        events,
+                        project,
+                        key,
+                        reviewer,
+                        prior + 1,
+                        review_data(d.model_dump(mode="json")),
+                    )
         return rev + 1
     except sa.exc.IntegrityError:
         raise HTTPException(409, "Xung đột phiên bản")
@@ -234,7 +278,7 @@ def export(u=actor_dependency):
     with db.connect() as conn:
         for key in conn.scalars(
             sa.select(c.key)
-            .where(c.actor == u, c.project == project, c.final)
+            .where(c.actor == u, c.project == project, c.final, current(events))
             .order_by(c.key)
         ).all():
             it, step, last, prev = assignment(conn, key, u)

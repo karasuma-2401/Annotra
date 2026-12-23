@@ -19,6 +19,12 @@ export const colors = ["#f0b429", "#2ec4b6", "#a78bfa", "#f46873", "#4ea8de"];
 export const base = { x: 0.5, y: 0.5, z: 1 };
 export const clip = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 
+export function orderSides(sizes: Record<string, number[]>): string[] {
+  const rank = (side: string) =>
+    side === "before" ? 0 : side === "after" ? 1 : 2;
+  return Object.keys(sizes).sort((a, b) => rank(a) - rank(b));
+}
+
 type Props = {
   name: string;
   url: string;

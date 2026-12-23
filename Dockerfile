@@ -9,7 +9,7 @@ FROM python:3.13-slim
 WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
-COPY aca_entry.py operations.py database.py model.py team.py storage.py server.py ./
+COPY aca_entry.py operations.py workflow.py database.py model.py team.py storage.py server.py ./
 COPY --from=web /web/dist ./dist
 ENV STUDIO_MODE=cloud PYTHONDONTWRITEBYTECODE=1
 USER 65534:65534

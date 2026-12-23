@@ -217,6 +217,95 @@ class Studio(unittest.TestCase):
         assert account.post("/api/logout").is_success
         assert account.get("/api").status_code == 401
 
+    def test_corrections(self):
+        k = "correction"
+        server.items[k] = dict(next(iter(server.items.values())), id=k)
+        assert assign(k).is_success
+        url = "/api/workflow/" + k
+
+        def state(u):
+            return u.get(url).json()
+
+        def act(u, action, reason="check box", code=200, token=None):
+            result = u.post(
+                url,
+                json=dict(
+                    token=token or state(u)["token"], action=action, reason=reason
+                ),
+            )
+            assert result.status_code == code, result.text
+
+        def submit(u, notes):
+            task = get(k, u).json()
+            d = task["data"]
+            d.update(
+                scanned=True,
+                revealed=True,
+                status="ambiguous",
+                notes=notes,
+                reason="OK",
+            )
+            for box in d["boxes"]:
+                box.update(
+                    decision="accepted", new="ambiguous", valid="true", occ="none"
+                )
+            assert put(k, u, d, task["rev"], True).is_success
+
+        def exported(u):
+            return len(u.get("/api/export").json()["records"])
+
+        count = exported(a)
+        assert b.get(url).status_code == 403
+        submit(a, "one")
+        act(a, "reopen1", code=403)
+        act(a, "recall", "")
+        assert exported(a) == count
+        assert get(k, b).status_code == 403
+        submit(a, "two")
+        stale = state(a)["token"]
+        old = get(k, b).json()
+        act(a, "recall", code=409, token=stale)
+        act(a, "request")
+        assert next(r for r in admin.get("/api/team").json()["rows"] if r["id"] == k)[
+            "requested"
+        ]
+        act(admin, "deny")
+        act(b, "return", " ", 422)
+        act(b, "return")
+        assert "check box" in get(k, a).json()["notice"]
+        assert get(k, b).status_code == 403
+        submit(a, "three")
+        assert get(k, b).json()["data"]["notes"] == "three"
+        assert put(k, b, old["data"], old["rev"]).status_code == 409
+        submit(b, "review")
+        act(b, "request")
+        act(admin, "reopen2")
+        assert not get(k, b).json()["final"] and get(k, a).json()["final"]
+        submit(b, "revision")
+        assert admin.post(
+            "/api/decisions/" + k, json=dict(choice="right", reason="done")
+        ).is_success
+        act(admin, "reopen1", code=403)
+        act(admin, "fork1")
+        assert not get(k, a).json()["final"] and get(k, b).status_code == 403
+        assert exported(a) == count
+        assert k not in [r["id"] for r in admin.get("/api/decisions").json()]
+        submit(a, "four")
+        submit(b, "last")
+        assert exported(a) == count + 1
+        row = next(r for r in admin.get("/api/decisions").json() if r["id"] == k)
+        assert row["decision"] is None and row["right"]["notes"] == "last"
+        assert len([r for r in state(admin)["history"] if r["action"] == "submit"]) == 7
+        assert (
+            admin.post(
+                "/api/decisions/" + k,
+                json=dict(choice="right", reason="done", parents=[1, 1]),
+            ).status_code
+            == 409
+        )
+        act(admin, "reopen1")
+        assert not get(k, a).json()["final"]
+
     def test_review(self):
         k = next(iter(server.items))
         assert get(k, b).status_code == 403

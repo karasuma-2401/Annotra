@@ -28,11 +28,14 @@ import {
   Moon,
   Info,
   X,
+  History,
+  Bell,
 } from "lucide-react";
 import "./team.css";
 import Insights from "./Insights";
 import Pilot from "./Pilot";
 import { AccountTools, Recovery } from "./AccountTools";
+import { WorkflowDialog } from "./Workflow";
 
 export type ThemeMode = "light" | "dark";
 
@@ -154,6 +157,7 @@ type Row = {
   started: boolean;
   version: number;
   finished: string[];
+  requested?: boolean;
 };
 
 type TransferSlot = {
@@ -418,9 +422,11 @@ function Dashboard() {
   const [transferTo, setTransferTo] = useState("");
   const [transferReason, setTransferReason] = useState("");
   const [transferError, setTransferError] = useState("");
+  const [workflowRow, setWorkflowRow] = useState<Row | null>(null);
 
   const transferDialogRef = useRef<HTMLDialogElement | null>(null);
   const transferTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const workflowTriggerRef = useRef<HTMLButtonElement | null>(null);
   const rowIdPrefix = useId();
   const transferTitleId = useId();
   const transferDescId = useId();
@@ -459,13 +465,16 @@ function Dashboard() {
       (filter === "all" ||
         (filter === "free"
           ? !r.a
-          : filter === "independent"
-            ? r.mode === filter
-            : r.mode !== "independent")),
+          : filter === "requested"
+            ? !!r.requested
+            : filter === "independent"
+              ? r.mode === filter
+              : r.mode !== "independent")),
   );
 
   const chosen = rows.filter((r) => r.id in selected);
   const available = visible.filter((r) => !r.started);
+  const requestedCount = rows.filter((r) => r.requested).length;
   const eligible = (m: Member, role: string) =>
     m.active && m.joined && (m.role === "both" || m.role === role);
   const second = members.filter(
@@ -511,6 +520,21 @@ function Dashboard() {
     setTransferError("");
     const trigger = transferTriggerRef.current;
     transferTriggerRef.current = null;
+    if (trigger && trigger.isConnected) {
+      window.requestAnimationFrame(() => trigger.focus());
+    }
+  }
+
+  function openWorkflow(row: Row, trigger: HTMLButtonElement | null) {
+    if (busy || !row.started) return;
+    workflowTriggerRef.current = trigger;
+    setWorkflowRow(row);
+  }
+
+  function closeWorkflow() {
+    setWorkflowRow(null);
+    const trigger = workflowTriggerRef.current;
+    workflowTriggerRef.current = null;
     if (trigger && trigger.isConnected) {
       window.requestAnimationFrame(() => trigger.focus());
     }
@@ -630,6 +654,24 @@ function Dashboard() {
           <small className="desk-context">Quản trị</small>
 
           <div className="desk-summary">
+            {requestedCount > 0 && (
+              <button
+                type="button"
+                className={
+                  "desk-summary-alert" +
+                  (filter === "requested" ? " is-active" : "")
+                }
+                title="Lọc các mẫu có yêu cầu mở khóa"
+                onClick={() => {
+                  F(filter === "requested" ? "all" : "requested");
+                  S({});
+                }}
+              >
+                <Bell size={12} aria-hidden="true" />
+                <span>Yêu cầu mở khóa</span>
+                <strong>{requestedCount}</strong>
+              </button>
+            )}
             <span>
               Hoạt động <strong>{activeMembers}/{members.length}</strong>
             </span>
@@ -852,6 +894,12 @@ function Dashboard() {
               <h1>Phân công</h1>
               <small>
                 {finished}/{rows.length} đủ hai lượt
+                {requestedCount > 0 ? (
+                  <span className="work-req-count">
+                    {" "}
+                    · {requestedCount} yêu cầu mở khóa
+                  </span>
+                ) : null}
                 {visible.length !== rows.length
                   ? ` · Hiển thị ${visible.length}`
                   : ""}
@@ -881,6 +929,7 @@ function Dashboard() {
                 <option value="free">Chưa giao</option>
                 <option value="independent">Độc lập</option>
                 <option value="two">Hai bước</option>
+                <option value="requested">Yêu cầu mở khóa</option>
               </select>
             </div>
           </div>
@@ -945,6 +994,7 @@ function Dashboard() {
                       key={r.id}
                       className={
                         (isMarked ? "marked " : "") +
+                        (r.requested ? "is-requested " : "") +
                         (!r.started && !busy ? "is-selectable" : "")
                       }
                       onClick={(e) => {
@@ -983,31 +1033,64 @@ function Dashboard() {
                         </td>
                       ))}
                       <td>
-                        <span className={"row-status " + statusClass}>
-                          <span
-                            className="row-status-dot"
-                            aria-hidden="true"
-                          />
-                          {statusText}
-                        </span>
+                        <div className="row-status-stack">
+                          <span className={"row-status " + statusClass}>
+                            <span
+                              className="row-status-dot"
+                              aria-hidden="true"
+                            />
+                            {statusText}
+                          </span>
+                          {r.requested && (
+                            <span
+                              className="row-request-badge"
+                              title="Có yêu cầu mở khóa chờ xử lý"
+                            >
+                              <Bell size={11} aria-hidden="true" />
+                              <span>Yêu cầu mở khóa</span>
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="cell-action">
-                        {canTransfer ? (
-                          <button
-                            type="button"
-                            className="row-transfer-btn"
-                            disabled={busy}
-                            aria-haspopup="dialog"
-                            aria-describedby={rowIdCellId}
-                            title={`Chuyển giao mẫu ${r.id}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openTransfer(r, e.currentTarget);
-                            }}
-                          >
-                            <ArrowLeftRight size={13} aria-hidden="true" />
-                            <span>Chuyển giao</span>
-                          </button>
+                        {r.started ? (
+                          <div className="cell-actions">
+                            <button
+                              type="button"
+                              className={
+                                "row-workflow-btn" +
+                                (r.requested ? " is-requested" : "")
+                              }
+                              disabled={busy}
+                              aria-haspopup="dialog"
+                              aria-describedby={rowIdCellId}
+                              title={`Quản lý phiên bản mẫu ${r.id}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openWorkflow(r, e.currentTarget);
+                              }}
+                            >
+                              <History size={13} aria-hidden="true" />
+                              <span>Phiên bản</span>
+                            </button>
+                            {canTransfer ? (
+                              <button
+                                type="button"
+                                className="row-transfer-btn"
+                                disabled={busy}
+                                aria-haspopup="dialog"
+                                aria-describedby={rowIdCellId}
+                                title={`Chuyển giao mẫu ${r.id}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openTransfer(r, e.currentTarget);
+                                }}
+                              >
+                                <ArrowLeftRight size={13} aria-hidden="true" />
+                                <span>Chuyển giao</span>
+                              </button>
+                            ) : null}
+                          </div>
                         ) : null}
                       </td>
                     </tr>
@@ -1318,6 +1401,21 @@ function Dashboard() {
           </dialog>,
           document.body,
         )}
+      {workflowRow && (
+        <WorkflowDialog
+          taskKey={workflowRow.id}
+          request={request}
+          onClose={closeWorkflow}
+          onSuccess={async (_action, label) => {
+            const targetId = workflowRow.id;
+            await run(async () => {
+              N(`Đã thực hiện "${label}" cho mẫu ${targetId}.`);
+              S({});
+            });
+            closeWorkflow();
+          }}
+        />
+      )}
     </div>
   );
 }

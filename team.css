@@ -1,3 +1,4 @@
+@import "./workflow.css";
 /* Brand mark (shared across Entry, Dashboard, and Editor) */
 .brand {
   display: inline-flex;
@@ -334,6 +335,42 @@
   font-size: 12px;
   color: var(--ink, #111827);
   font-weight: 600;
+}
+
+.desk-summary-alert {
+  height: 27px;
+  padding: 0 9px;
+  border-radius: var(--radius-xs, 4px);
+  border: 1px solid var(--warn-border);
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease;
+}
+
+.desk-summary-alert svg {
+  color: var(--warn);
+  flex-shrink: 0;
+}
+
+.desk-summary-alert strong {
+  color: var(--warn-ink);
+  font-size: 11.5px;
+}
+
+.desk-summary-alert:hover,
+.desk-summary-alert.is-active {
+  background: var(--warn-border);
+  border-color: var(--warn);
 }
 
 .desk-header-actions {
@@ -776,6 +813,11 @@
   color: var(--ink-2, #475467);
 }
 
+.work-req-count {
+  color: var(--warn-ink);
+  font-weight: 600;
+}
+
 .work-controls {
   margin-left: auto;
   display: flex;
@@ -878,6 +920,15 @@
   background: var(--accent-soft-hover);
 }
 
+.desk tbody tr.is-requested {
+  background: var(--warn-soft);
+  box-shadow: inset 3px 0 0 var(--warn);
+}
+
+.desk tbody tr.is-requested:hover {
+  background: var(--warn-border);
+}
+
 .cell-id {
   font-family: var(--font-mono, monospace);
   font-size: 12.5px;
@@ -957,9 +1008,107 @@
   background: var(--warn);
 }
 
+.row-status-stack {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.row-request-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--warn-ink);
+  background: var(--bg-surface, #ffffff);
+  border: 1px solid var(--warn-border);
+  white-space: nowrap;
+}
+
+.row-request-badge svg {
+  color: var(--warn);
+  flex-shrink: 0;
+}
+
 .cell-action {
   width: 1%;
   padding-right: 14px;
+}
+
+.cell-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.row-workflow-btn {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--radius-xs, 4px);
+  border: 1px solid var(--border-strong, #c5cedb);
+  background: var(--bg-surface, #ffffff);
+  color: var(--ink, #111827);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.row-workflow-btn svg {
+  color: var(--ink-2, #475467);
+  flex-shrink: 0;
+}
+
+.row-workflow-btn:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+
+.row-workflow-btn:hover:not(:disabled) svg {
+  color: var(--accent-text);
+}
+
+.row-workflow-btn.is-requested {
+  background: var(--warn-soft);
+  border-color: var(--warn-border);
+  color: var(--warn-ink);
+  font-weight: 600;
+}
+
+.row-workflow-btn.is-requested svg {
+  color: var(--warn);
+}
+
+.row-workflow-btn.is-requested:hover:not(:disabled) {
+  background: var(--warn-border);
+  border-color: var(--warn);
+  color: var(--ink, #111827);
+}
+
+.row-workflow-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.desk .row-workflow-btn:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
 .row-transfer-btn {
@@ -1363,22 +1512,6 @@
   outline: 2px solid var(--accent-text);
   outline-offset: 1px;
   box-shadow: 0 0 0 3px var(--focus-ring);
-}
-
-.table-empty {
-  padding: 40px 20px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  color: var(--ink-3, #667085);
-  font-size: 13px;
-  text-align: center;
-}
-
-.table-empty p {
-  margin: 0;
 }
 
 /* Bulk Assign Footer */

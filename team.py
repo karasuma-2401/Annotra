@@ -15,6 +15,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, SecretStr
 
+from workflow import current, pending
+
 meta = sa.MetaData()
 accounts = sa.Table(
     "studio_member",
@@ -88,7 +90,10 @@ def register(app, db, project, items, events, public_host=None):
             raise ValueError("Expected exact Vercel production origin")
         allowed_origins.add(frontend)
         # Both verified domains serve the same project during the rebrand.
-        domains = {"https://annotra-studio.vercel.app", "https://rescuepair-studio.vercel.app"}
+        domains = {
+            "https://annotra-studio.vercel.app",
+            "https://rescuepair-studio.vercel.app",
+        }
         if frontend in domains:
             allowed_origins.update(domains)
 
@@ -344,11 +349,12 @@ def register(app, db, project, items, events, public_host=None):
                 .all()
             )
             records = {r.key: r for r in conn.execute(sa.select(jobs).where(scope))}
+            requests = pending(conn, audit, project)
             done = {
                 (r.key, r.actor)
                 for r in conn.execute(
                     sa.select(events.c.key, events.c.actor).where(
-                        events.c.project == project, events.c.final
+                        events.c.project == project, events.c.final, current(events)
                     )
                 )
             }
@@ -363,6 +369,7 @@ def register(app, db, project, items, events, public_host=None):
                         "b": r.b if r else "",
                         "version": r.version if r else 0,
                         "started": bool(r and r.started),
+                        "requested": k in requests,
                         "finished": [x for x in (r.a, r.b) if (k, x) in done]
                         if r
                         else [],

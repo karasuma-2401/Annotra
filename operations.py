@@ -10,7 +10,8 @@ from argon2.exceptions import VerifyMismatchError
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field, SecretStr
 
-from model import Draft, check, digest, render, merged_record
+from model import Draft, check, digest, merged_record, render
+from workflow import FORKS, current, register_workflow
 
 
 class Password(BaseModel):
@@ -35,6 +36,7 @@ def register_ops(
     log,
     throttle,
 ):
+    register_workflow(app, db, project, items, events, auth, jobs, audit)
     e, m, j = events.c, accounts.c, jobs.c
 
     @app.post("/api/password")
@@ -125,7 +127,7 @@ def register_ops(
         finals = {
             (r.key, r.actor): r
             for r in conn.execute(
-                sa.select(events).where(e.project == project, e.final)
+                sa.select(events).where(e.project == project, e.final, current(events))
             )
         }
         return assignments, started, finals
@@ -292,11 +294,11 @@ def register_ops(
                 422,
                 "Kiểm tra ID, split, ảnh trùng, kích thước, SHA-256 và box trong manifest.",
             ) from None
-        return dict(
-            count=len(body),
-            boxes=sum(len(i.get("proposals", [])) for i in body),
-            independent=sum(i["mode"] == "independent" for i in body),
-        )
+        return {
+            "count": len(body),
+            "boxes": sum(len(i.get("proposals", [])) for i in body),
+            "independent": sum(i["mode"] == "independent" for i in body),
+        }
 
     def schedule(conn):
         members = dict(
@@ -340,8 +342,8 @@ def register_ops(
             first[a] += 1
             second[b] += 1
             pairs[a, b] += 1
-            rows.append(dict(id=key, a=a, b=b, mode=it["mode"]))
-        return dict(rows=rows, pending=pending - len(rows))
+            rows.append({"id": key, "a": a, "b": b, "mode": it["mode"]})
+        return {"rows": rows, "pending": pending - len(rows)}
 
     @app.get("/api/plan")
     def preview(_=manager):
@@ -358,14 +360,14 @@ def register_ops(
                 conn.execute(
                     jobs.insert(),
                     [
-                        dict(
-                            project=project,
-                            key=r["id"],
-                            a=r["a"],
-                            b=r["b"],
-                            started=False,
-                            version=1,
-                        )
+                        {
+                            "project": project,
+                            "key": r["id"],
+                            "a": r["a"],
+                            "b": r["b"],
+                            "started": False,
+                            "version": 1,
+                        }
                         for r in rows
                     ],
                 )
@@ -442,28 +444,31 @@ def register_ops(
             log(
                 conn,
                 "transfer",
-                dict(
-                    name=key,
-                    previous=old,
-                    replacement=new,
-                    slot=slot,
-                    reason=reason.strip(),
-                    source_revision=last.rev if last else None,
-                    copied=copied,
-                    version=version + 1,
-                ),
+                {
+                    "name": key,
+                    "previous": old,
+                    "replacement": new,
+                    "slot": slot,
+                    "reason": reason.strip(),
+                    "source_revision": last.rev if last else None,
+                    "copied": copied,
+                    "version": version + 1,
+                },
             )
-        return dict(version=version + 1, copied=copied)
+        return {"version": version + 1, "copied": copied}
 
     def decisions_for(conn):
-        return {
-            v["name"]: v
-            for v in conn.scalars(
-                sa.select(audit.c.payload).where(
-                    audit.c.project == project, audit.c.action == "resolve"
-                )
-            )
-        }
+        result = {}
+        for action, v in conn.execute(
+            sa.select(audit.c.action, audit.c.payload)
+            .where(audit.c.project == project, audit.c.action.in_(("resolve", *FORKS)))
+            .order_by(audit.c.id)
+        ):
+            if action == "resolve":
+                result[v["name"]] = v
+            else:
+                result.pop(v["name"], None)
+        return result
 
     @app.get("/api/decisions")
     def comparisons(_=manager):
@@ -471,16 +476,17 @@ def register_ops(
             assigned, _, final = snapshot(conn)
             saved = decisions_for(conn)
             return [
-                dict(
-                    id=k,
-                    mode=items[k]["mode"],
-                    batch=items[k].get("batch", "Pilot"),
-                    a=r.a,
-                    b=r.b,
-                    left=final[k, r.a].data,
-                    right=final[k, r.b].data,
-                    decision=saved.get(k),
-                )
+                {
+                    "id": k,
+                    "mode": items[k]["mode"],
+                    "batch": items[k].get("batch", "Pilot"),
+                    "a": r.a,
+                    "b": r.b,
+                    "parents": [final[k, r.a].rev, final[k, r.b].rev],
+                    "left": final[k, r.a].data,
+                    "right": final[k, r.b].data,
+                    "decision": saved.get(k),
+                }
                 for k, r in sorted(assigned.items())
                 if k in items and (k, r.a) in final and (k, r.b) in final
             ]
@@ -510,20 +516,30 @@ def register_ops(
             finals = {
                 r.actor: r
                 for r in conn.execute(
-                    sa.select(events).where(e.project == project, e.key == key, e.final)
+                    sa.select(events).where(
+                        e.project == project, e.key == key, e.final, current(events)
+                    )
                 )
             }
             if key in decisions_for(conn) or not {job.a, job.b} <= finals.keys():
                 raise HTTPException(409, "Đã khóa hoặc chưa đủ hai bản nộp.")
-            decision = dict(name=key, choice=body["choice"], reason=reason.strip())
+            parents = [finals[job.a].rev, finals[job.b].rev]
+            if body.get("parents", parents) != parents:
+                raise HTTPException(409, "Bản nộp đã thay đổi, hãy tải lại.")
+            decision = {
+                "name": key,
+                "choice": body["choice"],
+                "reason": reason.strip(),
+                "parents": parents,
+            }
             if decision["choice"] == "merged":
                 decision.update(base=body.get("base"), picks=body.get("picks"))
                 sources = [
-                    dict(
-                        revision=finals[u].rev,
-                        draft=finals[u].data,
-                        label={"annotation": {"annotators": [u]}},
-                    )
+                    {
+                        "revision": finals[u].rev,
+                        "draft": finals[u].data,
+                        "label": {"annotation": {"annotators": [u]}},
+                    }
                     for u in (job.a, job.b)
                 ]
                 try:
@@ -545,16 +561,19 @@ def register_ops(
         chosen = []
         for idx, k in enumerate(items):
             d = saved[k]
+            pair = bundle["records"][2 * idx : 2 * idx + 2]
+            if "parents" in d and d["parents"] != [r["revision"] for r in pair]:
+                raise HTTPException(409, "Phiên bản đã thay đổi, hãy xuất lại.")
             chosen.append(
-                dict(
-                    id=k,
-                    decision=d,
-                    record=merged_record(
+                {
+                    "id": k,
+                    "decision": d,
+                    "record": merged_record(
                         items[k], bundle["records"][2 * idx : 2 * idx + 2], d
                     )
                     if d["choice"] == "merged"
                     else bundle["records"][2 * idx + int(d["choice"] == "right")],
-                )
+                }
             )
         bundle["selected"] = chosen
         bundle["selected_sha256"] = digest(

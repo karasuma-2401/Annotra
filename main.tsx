@@ -30,9 +30,11 @@ import {
   HelpCircle,
   X,
   Check,
+  History,
+  Bell,
 } from "lucide-react";
 import { get, set, del } from "idb-keyval";
-import { Viewer, base, colors, type Box } from "./viewer";
+import { Viewer, base, colors, orderSides, type Box } from "./viewer";
 import {
   Gate,
   logout,
@@ -43,6 +45,7 @@ import {
   request,
 } from "./team";
 import { AccountTools } from "./AccountTools";
+import { WorkflowDialog } from "./Workflow";
 import "@radix-ui/themes/styles.css";
 import "@fontsource-variable/inter";
 import "./style.css";
@@ -72,6 +75,7 @@ type Task = {
   sizes: Record<string, number[]>;
   classes: string[];
   data: Draft;
+  notice?: string;
 };
 
 class ApiError extends Error {
@@ -392,6 +396,18 @@ function App() {
                 )?.id || current,
               );
             }}
+            onWorkflowDone={async () => {
+              const updated = await refresh();
+              if (!updated.some((j) => j.id === current)) {
+                open(
+                  updated.find((j) => j.state !== "done")?.id ||
+                    updated[0]?.id ||
+                    "",
+                );
+                return false;
+              }
+              return true;
+            }}
           />
         ) : loading ? (
           <div className="center-state" role="status">
@@ -442,6 +458,7 @@ type Props = {
   prev: () => void;
   next: () => void;
   done: () => Promise<void>;
+  onWorkflowDone: () => Promise<boolean>;
 };
 
 function Editor(p: Props) {
@@ -467,6 +484,8 @@ function Editor(p: Props) {
   const [retrying, setRetrying] = useState(false);
   const [reloading, setReloading] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [hasDirty, setHasDirty] = useState(false);
+  const [workflowOpen, setWorkflowOpen] = useState(false);
   const [isOffline, setIsOffline] = useState(
     () => typeof navigator !== "undefined" && navigator.onLine === false,
   );
@@ -483,6 +502,8 @@ function Editor(p: Props) {
   const liveRef = useRef(true);
   const saveIssueRef = useRef<SaveIssue | null>(null);
   const reloadingRef = useRef(false);
+  const urlsRef = useRef<Record<string, string>>({});
+  const workflowTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   function setIssue(next: SaveIssue | null) {
     saveIssueRef.current = next;
@@ -535,10 +556,12 @@ function Editor(p: Props) {
       if (data.revealed) {
         P(await api("/instruction/" + encodeURIComponent(p.current)));
       }
+      urlsRef.current = { ...assets };
       U(assets);
       T(task);
       D(data);
       latest.current = data;
+      setHasDirty(dirty.current);
       C(task.classes[0] || "");
       S(data.boxes.find((o) => o.decision !== "rejected")?.id || "");
       lock(task.final);
@@ -566,6 +589,10 @@ function Editor(p: Props) {
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("online", onOnline);
       Object.values(assets).forEach(URL.revokeObjectURL);
+      Object.values(urlsRef.current).forEach((u) => {
+        if (!Object.values(assets).includes(u)) URL.revokeObjectURL(u);
+      });
+      urlsRef.current = {};
     };
   }, []);
 
@@ -589,6 +616,7 @@ function Editor(p: Props) {
         );
         if (snapshot === latest.current) {
           dirty.current = false;
+          if (liveRef.current) setHasDirty(false);
           await del(cache).catch(() => M("Kiểm tra nháp cục bộ"));
         } else {
           await set(cache, {
@@ -666,21 +694,40 @@ function Editor(p: Props) {
     }
   }
 
-  async function reloadServer() {
-    if (reloadingRef.current || saving.current) return;
+  async function reloadServer(successMessage?: string): Promise<boolean> {
+    if (reloadingRef.current || saving.current) return false;
     setReloadingState(true);
-    M("Đang tải bản máy chủ…");
+    M(successMessage ? "Đang cập nhật mẫu…" : "Đang tải bản máy chủ…");
+    const created: string[] = [];
     try {
       const task: Task = await api(path);
+      const nextAssets: Record<string, string> = { ...urlsRef.current };
+      for (const side in task.sizes) {
+        if (!nextAssets[side]) {
+          const url = await api(
+            "/image/" + encodeURIComponent(p.current) + "/" + side,
+          );
+          nextAssets[side] = url;
+          created.push(url);
+        }
+      }
       let nextPrompt = "";
       if (task.data.revealed) {
         nextPrompt = await api("/instruction/" + encodeURIComponent(p.current));
       }
-      if (!liveRef.current) return;
+      if (!liveRef.current) {
+        created.forEach(URL.revokeObjectURL);
+        return false;
+      }
+      if (created.length) {
+        urlsRef.current = nextAssets;
+        U(nextAssets);
+      }
       rev.current = task.rev;
       hist.current = [];
       future.current = [];
       dirty.current = false;
+      setHasDirty(false);
       latest.current = task.data;
       await del(cache).catch(() => {});
       T(task);
@@ -688,6 +735,7 @@ function Editor(p: Props) {
       P(nextPrompt);
       C(task.classes[0] || "");
       S(task.data.boxes.find((o) => o.decision !== "rejected")?.id || "");
+      if (focus && !(focus in task.sizes)) Z("");
       lock(task.final);
       duration.current = task.data.seconds;
       start.current = Date.now();
@@ -697,12 +745,16 @@ function Editor(p: Props) {
       setConfirmReload(false);
       setIssue(null);
       M(
-        task.final
-          ? "Đã nộp"
-          : "Đã tải bản máy chủ · v" + task.rev,
+        successMessage
+          ? successMessage + (task.final ? " · Đã khóa" : " · v" + task.rev)
+          : task.final
+            ? "Đã nộp"
+            : "Đã tải bản máy chủ · v" + task.rev,
       );
+      return true;
     } catch (e) {
-      if (!liveRef.current) return;
+      created.forEach(URL.revokeObjectURL);
+      if (!liveRef.current) return false;
       setConfirmReload(false);
       const errText =
         e instanceof ApiError
@@ -711,15 +763,55 @@ function Editor(p: Props) {
             ? "Đang ngoại tuyến"
             : "Lỗi kết nối";
       const prev = saveIssueRef.current;
-      setIssue({
-        kind: "conflict",
-        detail: prev?.kind === "conflict" ? prev.detail : "",
-        submit: prev?.submit ?? false,
-        reloadError: "Chưa tải được bản máy chủ (" + errText + ")",
-      });
-      M("Xung đột phiên bản (409)");
+      if (prev?.kind === "conflict") {
+        setIssue({
+          kind: "conflict",
+          detail: prev.detail,
+          submit: prev.submit,
+          reloadError: "Chưa tải được bản máy chủ (" + errText + ")",
+        });
+        M("Xung đột phiên bản (409)");
+      } else {
+        T(undefined);
+        D(undefined);
+        latest.current = undefined;
+        dirty.current = false;
+        setHasDirty(false);
+        setIssue(null);
+        M(
+          (successMessage
+            ? successMessage + " thành công, nhưng chưa tải lại được mẫu"
+            : "Chưa tải được bản máy chủ") +
+            " (" +
+            errText +
+            ").",
+        );
+      }
+      return false;
     } finally {
       if (liveRef.current) setReloadingState(false);
+    }
+  }
+
+  async function openWorkflow(trigger: HTMLButtonElement | null) {
+    if (busy || reloadingRef.current) return;
+    workflowTriggerRef.current = trigger;
+    if (
+      !locked &&
+      (dirty.current || saving.current) &&
+      saveIssueRef.current?.kind !== "conflict"
+    ) {
+      await save();
+    }
+    if (liveRef.current) setWorkflowOpen(true);
+  }
+
+  function closeWorkflow() {
+    setWorkflowOpen(false);
+    const trigger = workflowTriggerRef.current;
+    workflowTriggerRef.current = null;
+    if (trigger && trigger.isConnected) {
+      window.requestAnimationFrame(() => trigger.focus());
     }
   }
 
@@ -752,6 +844,7 @@ function Editor(p: Props) {
     }
     latest.current = data;
     dirty.current = true;
+    setHasDirty(true);
     D(data);
     if (
       saveIssueRef.current?.kind === "error" &&
@@ -880,6 +973,7 @@ function Editor(p: Props) {
       if (
         !t ||
         !d ||
+        workflowOpen ||
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
         e.target instanceof HTMLSelectElement
@@ -924,7 +1018,7 @@ function Editor(p: Props) {
           if (o && mode === "select") patch({ cls: pickedCls });
         }
       }
-      if (k === "f" && t.sizes.before) {
+      if (k === "f" && t.sizes.before && t.sizes.after) {
         Z(focus === "after" ? "before" : "after");
       }
     }
@@ -959,8 +1053,17 @@ function Editor(p: Props) {
   }
 
   const frozen = locked || busy || paused || reloading;
-  const sides = Object.keys(t.sizes);
+  const sides = orderSides(t.sizes);
   const real = !!t.sizes.real;
+  const paired = !!(t.sizes.before && t.sizes.after);
+  const taskNotice = (t.notice || "").trim();
+  const hasUnsaved =
+    !locked && (hasDirty || !!saving.current || saveIssue !== null);
+  const unsavedWarning = hasUnsaved
+    ? saveIssue?.kind === "conflict"
+      ? "Đang có xung đột phiên bản (HTTP 409) với thay đổi cục bộ chưa lưu. Hãy tải nháp hoặc xử lý xung đột trước khi thực hiện thao tác phiên bản."
+      : "Đang có chỉnh sửa chưa lưu lên máy chủ. Hãy lưu nháp trước khi thực hiện thao tác phiên bản."
+    : undefined;
 
   function view(side: string, v: typeof base) {
     V(
@@ -982,7 +1085,7 @@ function Editor(p: Props) {
     { keys: ["1–5"], label: "Chọn lớp; đổi lớp khung đang chọn" },
     { keys: ["G"], label: "Bật / tắt lưới 3×3" },
     { keys: ["H"], label: "Ẩn / hiện khung gán nhãn" },
-    ...(t.sizes.before
+    ...(paired
       ? [{ keys: ["F"], label: "Phóng riêng luân phiên TRƯỚC / SAU" }]
       : []),
     { keys: ["Delete"], label: "Xóa khung vẽ tay hoặc loại gợi ý" },
@@ -1198,6 +1301,34 @@ function Editor(p: Props) {
           </div>
 
           <div className="editor-right-controls">
+            <button
+              type="button"
+              className={"editor-wf-btn" + (taskNotice ? " has-notice" : "")}
+              style={
+                locked && !taskNotice
+                  ? {
+                      background: "var(--accent-soft)",
+                      borderColor: "var(--accent-border)",
+                      color: "var(--accent-text)",
+                      fontWeight: 600,
+                    }
+                  : undefined
+              }
+              aria-haspopup="dialog"
+              title={
+                locked
+                  ? "Phiên bản · Thu hồi hoặc yêu cầu mở khóa"
+                  : "Phiên bản & lịch sử"
+              }
+              disabled={busy || reloading}
+              onClick={(e) => void openWorkflow(e.currentTarget)}
+            >
+              <History aria-hidden="true" />
+              <span>Phiên bản</span>
+              {taskNotice && (
+                <span className="wf-btn-dot" aria-hidden="true" />
+              )}
+            </button>
             <span
               className={"timer-readout" + (paused ? " is-paused" : "")}
               title="Thời gian thực hiện"
@@ -1320,6 +1451,26 @@ function Editor(p: Props) {
           </div>
         </div>
 
+        {taskNotice && (
+          <div className="task-notice" role="status" aria-live="polite">
+            <div className="task-notice-body">
+              <Bell aria-hidden="true" />
+              <span className="task-notice-label">Thông báo</span>
+              <span className="task-notice-text">{taskNotice}</span>
+            </div>
+            <button
+              type="button"
+              className="task-notice-btn"
+              aria-haspopup="dialog"
+              disabled={busy || reloading}
+              onClick={(e) => void openWorkflow(e.currentTarget)}
+            >
+              <History aria-hidden="true" />
+              <span>Xem lịch sử</span>
+            </button>
+          </div>
+        )}
+
         <div className="stage">
           {paused ? (
             <div className="stage-pause">
@@ -1384,7 +1535,7 @@ function Editor(p: Props) {
             ))}
           </div>
           <span className="palette-hint">
-            {t.sizes.before
+            {paired
               ? "F: phóng riêng · Cuộn: thu phóng · Shift+kéo: di chuyển"
               : "Cuộn: thu phóng · Shift+kéo: di chuyển"}
           </span>
@@ -1865,6 +2016,49 @@ function Editor(p: Props) {
             </fieldset>
           </div>
         </aside>
+      )}
+      {workflowOpen && (
+        <WorkflowDialog
+          taskKey={p.current}
+          request={request}
+          unsavedWarning={unsavedWarning}
+          onFlushUnsaved={
+            hasUnsaved && saveIssue?.kind !== "conflict"
+              ? async () => await p.flush.current()
+              : undefined
+          }
+          onBeforeAction={async () => {
+            if (locked) return null;
+            if (reloadingRef.current || busy) {
+              return "Đang đồng bộ dữ liệu, vui lòng chờ hoàn tất.";
+            }
+            if (saveIssueRef.current?.kind === "conflict") {
+              return "Đang có xung đột phiên bản (HTTP 409). Hãy xử lý xung đột trước khi thực hiện thao tác.";
+            }
+            if (
+              dirty.current ||
+              saving.current ||
+              saveIssueRef.current !== null
+            ) {
+              const ok = await p.flush.current();
+              if (!ok) {
+                return "Không thể lưu thay đổi hiện tại. Hãy tải nháp hoặc thử lưu lại trước khi thực hiện thao tác.";
+              }
+            }
+            return null;
+          }}
+          onClose={closeWorkflow}
+          onSuccess={async (_action, label) => {
+            const stillPresent = await p.onWorkflowDone();
+            if (!liveRef.current) return;
+            if (stillPresent) {
+              await reloadServer(label);
+            }
+            if (liveRef.current) {
+              closeWorkflow();
+            }
+          }}
+        />
       )}
     </>
   );
