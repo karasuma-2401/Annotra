@@ -1,5 +1,6 @@
 module.exports = {
   workers: 1,
+  testDir: "./tests/e2e",
   testIgnore: ["**/private/**","**/node_modules/**","**/design/**"],
   use: {
     channel: "msedge",
@@ -7,7 +8,7 @@ module.exports = {
     viewport: { width: 1366, height: 768 },
   },
   webServer: {
-    command: ".venv\\Scripts\\python.exe -m uvicorn server:app --port 18761",
+    command: ".venv\\Scripts\\python.exe -m uvicorn backend.server:app --port 18761",
     env: {
       STUDIO_MODE: "local",
       STUDIO_DB: "sqlite:///private/test-" + Date.now() + ".sqlite",
