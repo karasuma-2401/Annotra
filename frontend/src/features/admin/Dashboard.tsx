@@ -35,7 +35,7 @@ import Insights from "../insights/Insights";
 
 import Pilot from "../pilot/Pilot";
 
-import { Button, Progress } from "@radix-ui/themes";
+import { Button } from "@radix-ui/themes";
 
 import { Recovery } from "../account/Recovery";
 
@@ -171,7 +171,23 @@ export function Dashboard() {
     members.some((m) => m.name === a && eligible(m, "annotator")) &&
     second.some((m) => m.name === b);
   const finished = rows.filter((r) => r.finished.length === 2).length;
+  const inProgressCount = rows.filter(
+    (r) => r.started && r.finished.length < 2,
+  ).length;
+  const assignedCount = rows.filter((r) => !r.started && !!r.a).length;
+  const unassignedCount = rows.filter((r) => !r.a).length;
   const activeMembers = members.filter((m) => m.active && m.joined).length;
+  const memberLoads = members.map((m) => {
+    const load = rows.filter((r) => [r.a, r.b].includes(m.name));
+    const done = load.filter((r) => r.finished.includes(m.name)).length;
+    return {
+      member: m,
+      total: load.length,
+      done,
+      remaining: load.length - done,
+    };
+  });
+  const maxMemberLoad = Math.max(1, ...memberLoads.map((entry) => entry.total));
 
   function toggle(row: Row) {
     if (row.started || busy) return;
@@ -310,25 +326,8 @@ export function Dashboard() {
   }
 
   return (
-    <div
-      style={{
-        height: "100dvh",
-        overflow: "hidden",
-        display: "flex",
-        flexDirection: "column",
-        background: "var(--bg-base, #f3f5f8)",
-      }}
-    >
-      <div
-        className="desk"
-        style={{
-          height: "auto",
-          flexShrink: 0,
-          overflow: "visible",
-          position: "relative",
-          zIndex: 20,
-        }}
-      >
+    <div className="admin-shell">
+      <div className="desk admin-top">
         <header className="desk-header">
           <Brand />
           <span className="rp-divider" aria-hidden="true" />
@@ -420,19 +419,7 @@ export function Dashboard() {
         )}
       </div>
 
-      <div
-        className={theme === "dark" ? "dark" : undefined}
-        style={{
-          flexShrink: 0,
-          padding: "10px 20px 2px",
-          maxHeight: "58vh",
-          overflowY: "auto",
-          display: "flex",
-          alignItems: "center",
-          gap: "8px",
-          flexWrap: "wrap",
-        }}
-      >
+      <div className={"admin-tools-strip" + (theme === "dark" ? " dark" : "")}>
         <Insights request={request} />
         <Pilot
           onReload={() =>
@@ -443,7 +430,7 @@ export function Dashboard() {
         />
       </div>
 
-      <div className="desk" style={{ flex: 1, minHeight: 0, height: "auto" }}>
+      <div className="desk admin-main">
         <div className="split">
           <section className="people">
             <div className="people-head">
@@ -536,16 +523,14 @@ export function Dashboard() {
                   Chưa có thành viên. Mở mục Mời thành viên để cấp mã kích hoạt.
                 </div>
               ) : (
-                members.map((m) => {
-                  const load = rows.filter((r) => [r.a, r.b].includes(m.name));
-                  const done = load.filter((r) =>
-                    r.finished.includes(m.name),
-                  ).length;
+                memberLoads.map(({ member: m, total, done, remaining }) => {
                   const statusClass = !m.active
                     ? "is-locked"
                     : !m.joined
                       ? "is-pending"
                       : "";
+                  const pct = total ? Math.round((100 * done) / total) : 0;
+                  const shareWidth = total ? (total / maxMemberLoad) * 100 : 0;
                   return (
                     <div
                       key={m.name}
@@ -557,14 +542,44 @@ export function Dashboard() {
                           aria-hidden="true"
                         />
                         <span className="person-name">{m.name}</span>
+                        {remaining > 0 ? (
+                          <span
+                            className="person-rem"
+                            title={`${remaining} mẫu chưa hoàn tất`}
+                          >
+                            còn {remaining}
+                          </span>
+                        ) : m.active && m.joined && total === 0 ? (
+                          <span className="person-idle">Trống</span>
+                        ) : null}
                         <span className="person-load">
-                          {done}/{load.length}
+                          {done}/{total}
                         </span>
                       </div>
-                      <Progress
-                        value={load.length ? (100 * done) / load.length : 0}
-                      />
-                      <div className="person-sub" style={{ flexWrap: "wrap" }}>
+                      <div
+                        className="person-load-bar"
+                        role="progressbar"
+                        aria-valuenow={pct}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-label={`Tiến độ của ${m.name}: ${done}/${total} mẫu`}
+                        title={`Đã xong ${done}/${total} mẫu${
+                          remaining > 0 ? ` · Còn ${remaining}` : ""
+                        }`}
+                      >
+                        {total > 0 && (
+                          <div
+                            className="person-load-assigned"
+                            style={{ width: `${shareWidth}%` }}
+                          >
+                            <div
+                              className="person-load-done"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        )}
+                      </div>
+                      <div className="person-sub">
                         <span className={"person-role " + statusClass}>
                           {!m.joined ? "Chờ kích hoạt" : roles[m.role]}
                         </span>
@@ -627,12 +642,26 @@ export function Dashboard() {
                   <Search aria-hidden="true" />
                   <input
                     placeholder="Tìm mã ảnh…"
+                    aria-label="Tìm mã ảnh"
                     value={query}
                     onChange={(e) => {
                       Q(e.target.value);
                       S({});
                     }}
                   />
+                  {query && (
+                    <button
+                      type="button"
+                      className="work-search-clear"
+                      aria-label="Xóa từ khóa tìm kiếm"
+                      onClick={() => {
+                        Q("");
+                        S({});
+                      }}
+                    >
+                      <X size={12} aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
                 <select
                   aria-label="Lọc trạng thái phân công"
@@ -650,6 +679,73 @@ export function Dashboard() {
                 </select>
               </div>
             </div>
+
+            {rows.length > 0 && (
+              <div className="work-status-strip">
+                <div
+                  className="work-dist-bar"
+                  role="progressbar"
+                  aria-valuenow={Math.round((finished / rows.length) * 100)}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-label={`Phân bố trạng thái phân công: ${finished}/${rows.length} đủ hai lượt`}
+                >
+                  {finished > 0 && (
+                    <span
+                      className="work-dist-seg is-done"
+                      style={{ width: `${(finished / rows.length) * 100}%` }}
+                    />
+                  )}
+                  {inProgressCount > 0 && (
+                    <span
+                      className="work-dist-seg is-active"
+                      style={{
+                        width: `${(inProgressCount / rows.length) * 100}%`,
+                      }}
+                    />
+                  )}
+                  {assignedCount > 0 && (
+                    <span
+                      className="work-dist-seg is-assigned"
+                      style={{
+                        width: `${(assignedCount / rows.length) * 100}%`,
+                      }}
+                    />
+                  )}
+                </div>
+                <div className="work-dist-legend">
+                  <span className="work-dist-item">
+                    <span
+                      className="work-dist-dot is-done"
+                      aria-hidden="true"
+                    />
+                    <span>Đủ hai lượt</span>
+                    <strong>{finished}</strong>
+                  </span>
+                  <span className="work-dist-item">
+                    <span
+                      className="work-dist-dot is-active"
+                      aria-hidden="true"
+                    />
+                    <span>Đang làm</span>
+                    <strong>{inProgressCount}</strong>
+                  </span>
+                  <span className="work-dist-item">
+                    <span
+                      className="work-dist-dot is-assigned"
+                      aria-hidden="true"
+                    />
+                    <span>Đã giao</span>
+                    <strong>{assignedCount}</strong>
+                  </span>
+                  <span className="work-dist-item">
+                    <span className="work-dist-dot" aria-hidden="true" />
+                    <span>Chưa giao</span>
+                    <strong>{unassignedCount}</strong>
+                  </span>
+                </div>
+              </div>
+            )}
 
             <div className="table-wrap">
               <table>
@@ -736,21 +832,44 @@ export function Dashboard() {
                           {r.id}
                         </td>
                         <td className="cell-mode">
-                          {r.mode === "independent" ? "Độc lập" : "Hai bước"}
-                        </td>
-                        {[r.a, r.b].map((m, i) => (
-                          <td
-                            key={i}
+                          <span
                             className={
-                              "cell-assignee" + (!m ? " is-empty" : "")
+                              "mode-pill" +
+                              (r.mode === "independent"
+                                ? " is-independent"
+                                : " is-two")
                             }
                           >
-                            {m || "—"}
-                            {m && r.finished.includes(m) && (
-                              <span className="cell-check">✓</span>
-                            )}
-                          </td>
-                        ))}
+                            {r.mode === "independent" ? "Độc lập" : "Hai bước"}
+                          </span>
+                        </td>
+                        {[r.a, r.b].map((m, i) => {
+                          const isDoneAssignee = !!m && r.finished.includes(m);
+                          return (
+                            <td
+                              key={i}
+                              className={
+                                "cell-assignee" +
+                                (!m
+                                  ? " is-empty"
+                                  : isDoneAssignee
+                                    ? " is-done"
+                                    : "")
+                              }
+                            >
+                              {m || "—"}
+                              {isDoneAssignee && (
+                                <span
+                                  className="cell-check"
+                                  title="Đã nộp"
+                                  aria-label="Đã nộp"
+                                >
+                                  ✓
+                                </span>
+                              )}
+                            </td>
+                          );
+                        })}
                         <td>
                           <div className="row-status-stack">
                             <span className={"row-status " + statusClass}>

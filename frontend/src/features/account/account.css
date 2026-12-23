@@ -1,42 +1,54 @@
 .at-scope,
 .at-dialog {
-  --at-bg: #ffffff;
-  --at-bg-subtle: #f8fafc;
-  --at-bg-hover: #f1f5f9;
-  --at-bg-active: #eff6ff;
-  --at-border: #e2e8f0;
-  --at-border-strong: #cbd5e1;
-  --at-text: #0f172a;
-  --at-text-secondary: #475569;
-  --at-text-muted: #64748b;
-  --at-accent: #2563eb;
-  --at-accent-hover: #1d4ed8;
-  --at-accent-soft: #eff6ff;
-  --at-accent-border: #bfdbfe;
-  --at-accent-text: #1d4ed8;
-  --at-success-bg: #f0fdf4;
-  --at-success-border: #bbf7d0;
-  --at-success-text: #15803d;
-  --at-warn-bg: #fffbeb;
-  --at-warn-border: #fde68a;
-  --at-warn-text: #b45309;
-  --at-danger: #dc2626;
-  --at-danger-hover: #b91c1c;
-  --at-danger-bg: #fef2f2;
-  --at-danger-border: #fecaca;
-  --at-danger-text: #b91c1c;
-  --at-shadow:
-    0 20px 50px -12px rgba(15, 23, 42, 0.22),
-    0 4px 12px -2px rgba(15, 23, 42, 0.08);
-  --at-focus: 0 0 0 3px rgba(37, 99, 235, 0.24);
-  --at-radius: 12px;
-  --at-radius-sm: 8px;
-  --at-font:
-    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica,
-    Arial, sans-serif;
-  --at-mono:
-    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
-    monospace;
+  --at-bg: var(--bg-surface, #ffffff);
+  --at-bg-subtle: var(--bg-subtle, #f7f9fc);
+  --at-bg-hover: var(--bg-hover, #edf1f6);
+  --at-bg-active: var(--accent-soft, rgba(199, 81, 33, 0.1));
+  --at-border: var(--border, #dce2ea);
+  --at-border-strong: var(--border-strong, #c5cedb);
+  --at-text: var(--ink, #111827);
+  --at-text-secondary: var(--ink-2, #475467);
+  --at-text-muted: var(--ink-3, #5a6478);
+  --at-accent: var(--accent-solid, #c75121);
+  --at-accent-hover: var(--accent-solid-hover, #b34519);
+  --at-accent-soft: var(--accent-soft, rgba(199, 81, 33, 0.1));
+  --at-accent-border: var(--accent-border, rgba(199, 81, 33, 0.36));
+  --at-accent-text: var(--accent-text, #b34317);
+  --at-success-bg: var(--ok-soft, rgba(21, 128, 82, 0.1));
+  --at-success-border: var(--ok-border, rgba(21, 128, 82, 0.3));
+  --at-success-text: var(--ok-ink, #0f6842);
+  --at-warn-bg: var(--warn-soft, rgba(217, 130, 0, 0.11));
+  --at-warn-border: var(--warn-border, rgba(217, 130, 0, 0.36));
+  --at-warn-text: var(--warn-ink, #7c4700);
+  --at-danger: var(--danger, #c9383c);
+  --at-danger-hover: var(--danger-btn-hover, #b22d31);
+  --at-danger-bg: var(--danger-soft, rgba(201, 56, 60, 0.09));
+  --at-danger-border: var(--danger-border, rgba(201, 56, 60, 0.34));
+  --at-danger-text: var(--danger-ink, #9d2327);
+  --at-shadow: var(
+    --shadow-gateway,
+    0 14px 36px rgba(15, 23, 42, 0.09),
+    0 2px 6px rgba(15, 23, 42, 0.05)
+  );
+  --at-focus: 0 0 0 3px var(--focus-ring, rgba(199, 81, 33, 0.22));
+  --at-radius: var(--radius-md, 8px);
+  --at-radius-sm: var(--radius-sm, 6px);
+  --at-font: var(
+    --font-sans,
+    "Inter Variable",
+    "Inter",
+    system-ui,
+    -apple-system,
+    sans-serif
+  );
+  --at-mono: var(
+    --font-mono,
+    ui-monospace,
+    "SFMono-Regular",
+    Menlo,
+    Consolas,
+    monospace
+  );
   font-family: var(--at-font);
   color: var(--at-text);
   box-sizing: border-box;
@@ -44,34 +56,37 @@
 
 :root[data-theme="dark"] .at-scope,
 :root[data-theme="dark"] .at-dialog {
-  --at-bg: #11161f;
-  --at-bg-subtle: #181f2b;
-  --at-bg-hover: #212a3a;
-  --at-bg-active: rgba(59, 130, 246, 0.16);
-  --at-border: #283345;
-  --at-border-strong: #3b4a62;
-  --at-text: #f1f5f9;
-  --at-text-secondary: #cbd5e1;
-  --at-text-muted: #94a3b8;
-  --at-accent: #3b82f6;
-  --at-accent-hover: #2563eb;
-  --at-accent-soft: rgba(59, 130, 246, 0.14);
-  --at-accent-border: rgba(96, 165, 250, 0.36);
-  --at-accent-text: #93c5fd;
-  --at-success-bg: rgba(34, 197, 94, 0.12);
-  --at-success-border: rgba(74, 222, 128, 0.32);
-  --at-success-text: #86efac;
-  --at-warn-bg: rgba(245, 158, 11, 0.12);
-  --at-warn-border: rgba(251, 191, 36, 0.32);
-  --at-warn-text: #fcd34d;
-  --at-danger: #ef4444;
-  --at-danger-hover: #dc2626;
-  --at-danger-bg: rgba(239, 68, 68, 0.14);
-  --at-danger-border: rgba(248, 113, 113, 0.35);
-  --at-danger-text: #fca5a5;
-  --at-shadow:
-    0 24px 60px -12px rgba(2, 6, 23, 0.72), 0 4px 16px -2px rgba(2, 6, 23, 0.48);
-  --at-focus: 0 0 0 3px rgba(96, 165, 250, 0.32);
+  --at-bg: var(--bg-surface, #16191e);
+  --at-bg-subtle: var(--bg-subtle, #13161b);
+  --at-bg-hover: var(--bg-hover, #262b34);
+  --at-bg-active: var(--accent-soft, rgba(216, 93, 42, 0.14));
+  --at-border: var(--border, #252a33);
+  --at-border-strong: var(--border-strong, #434c5e);
+  --at-text: var(--ink, #f1f3f7);
+  --at-text-secondary: var(--ink-2, #b4bcc9);
+  --at-text-muted: var(--ink-3, #8c95a6);
+  --at-accent: var(--accent-solid, #b74715);
+  --at-accent-hover: var(--accent-solid-hover, #c75121);
+  --at-accent-soft: var(--accent-soft, rgba(216, 93, 42, 0.14));
+  --at-accent-border: var(--accent-border, rgba(216, 93, 42, 0.46));
+  --at-accent-text: var(--accent-text, #f19066);
+  --at-success-bg: var(--ok-soft, rgba(80, 190, 143, 0.14));
+  --at-success-border: var(--ok-border, rgba(80, 190, 143, 0.34));
+  --at-success-text: var(--ok-ink, #78d8ae);
+  --at-warn-bg: var(--warn-soft, rgba(230, 174, 79, 0.14));
+  --at-warn-border: var(--warn-border, rgba(230, 174, 79, 0.36));
+  --at-warn-text: var(--warn-ink, #f3c87c);
+  --at-danger: var(--danger, #e67275);
+  --at-danger-hover: var(--danger-btn-hover, rgba(227, 109, 112, 0.36));
+  --at-danger-bg: var(--danger-soft, rgba(230, 114, 117, 0.14));
+  --at-danger-border: var(--danger-border, rgba(230, 114, 117, 0.44));
+  --at-danger-text: var(--danger-ink, #f4a4a6);
+  --at-shadow: var(
+    --shadow-gateway,
+    0 20px 52px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.03)
+  );
+  --at-focus: 0 0 0 3px var(--focus-ring, rgba(241, 144, 102, 0.24));
 }
 
 .at-scope *,
@@ -119,9 +134,15 @@
 .at-icon-btn:focus-visible,
 .at-tab:focus-visible,
 .at-rev-item:focus-visible,
-.at-input:focus-visible,
 .at-checkbox:focus-visible {
-  outline: none;
+  outline: 2px solid var(--at-accent-text);
+  outline-offset: 1px;
+  box-shadow: var(--at-focus);
+}
+
+.at-input:focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--at-accent-text);
   box-shadow: var(--at-focus);
 }
 
@@ -194,14 +215,15 @@
 
 .at-dialog {
   padding: 0;
-  border: 1px solid var(--at-border);
+  border: 1px solid var(--at-border-strong);
+  border-top: 2px solid var(--at-accent);
   border-radius: var(--at-radius);
   background: var(--at-bg);
   color: var(--at-text);
   box-shadow: var(--at-shadow);
   width: min(460px, calc(100vw - 24px));
   max-width: calc(100vw - 24px);
-  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
   overflow: hidden;
   color-scheme: light;
 }
@@ -815,5 +837,34 @@
   .at-rev-list {
     border-right: none;
     border-bottom: 1px solid var(--at-border);
+  }
+}
+
+@media (max-width: 520px) {
+  .at-header,
+  .at-body,
+  .at-footer {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  .at-footer {
+    flex-wrap: wrap;
+  }
+  .at-footer .at-btn {
+    flex: 1 1 auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .at-spin {
+    animation: none;
+  }
+  .at-trigger,
+  .at-btn,
+  .at-icon-btn,
+  .at-tab,
+  .at-rev-item,
+  .at-input {
+    transition: none;
   }
 }

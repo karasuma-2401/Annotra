@@ -786,6 +786,15 @@ export function Editor(p: Props) {
     Math.floor(seconds / 60) +
     ":" +
     String(Math.floor(seconds % 60)).padStart(2, "0");
+  const checklistDone = checklist.filter((item) => item.done).length;
+  const checklistTotal = checklist.length;
+  const checklistAllDone = checklistDone === checklistTotal;
+  const modeMeta =
+    mode === "draw"
+      ? { label: "Vẽ khung", key: "B", Icon: SquareDashed }
+      : mode === "pan"
+        ? { label: "Kéo ảnh", key: "Shift", Icon: Hand }
+        : { label: "Chọn khung", key: "V", Icon: MousePointer2 };
   const zoomPercent = Math.round((cam[focus || sides[0]] || base).z * 100);
   const msgClass =
     saveIssue?.kind === "conflict" ||
@@ -851,7 +860,7 @@ export function Editor(p: Props) {
 
           <div className="tool-deck">
             <div
-              className="tool-group"
+              className="tool-group is-modes"
               role="group"
               aria-label="Công cụ tương tác"
             >
@@ -880,7 +889,7 @@ export function Editor(p: Props) {
             </div>
 
             <div
-              className="tool-group"
+              className="tool-group is-history"
               role="group"
               aria-label="Lịch sử thao tác"
             >
@@ -901,7 +910,7 @@ export function Editor(p: Props) {
             </div>
 
             <div
-              className="tool-group"
+              className="tool-group is-view"
               role="group"
               aria-label="Hiển thị và thu phóng"
             >
@@ -962,16 +971,9 @@ export function Editor(p: Props) {
             >
               <button
                 type="button"
-                className={"editor-wf-btn" + (taskNotice ? " has-notice" : "")}
-                style={
-                  locked && !taskNotice
-                    ? {
-                        background: "var(--accent-soft)",
-                        borderColor: "var(--accent-border)",
-                        color: "var(--accent-text)",
-                        fontWeight: 600,
-                      }
-                    : undefined
+                className={
+                  "editor-wf-btn" +
+                  (taskNotice ? " has-notice" : locked ? " is-locked" : "")
                 }
                 aria-haspopup="dialog"
                 disabled={busy || reloading}
@@ -1006,7 +1008,7 @@ export function Editor(p: Props) {
             </div>
 
             <div
-              className="tool-group"
+              className="tool-group is-utility"
               role="group"
               aria-label="Trợ giúp và bố cục"
             >
@@ -1196,6 +1198,14 @@ export function Editor(p: Props) {
         </div>
 
         <div className="palette-bar">
+          <span
+            className={"palette-mode-pill is-" + mode}
+            title={`Chế độ hiện tại: ${modeMeta.label} (${modeMeta.key})`}
+          >
+            <modeMeta.Icon size={12} aria-hidden="true" />
+            <span>{modeMeta.label}</span>
+            <kbd>{modeMeta.key}</kbd>
+          </span>
           <div className="palette-items">
             {t.classes.map((c, i) => (
               <button
@@ -1351,25 +1361,59 @@ export function Editor(p: Props) {
               </button>
             )}
           </div>
+          {!locked && (
+            <button
+              type="button"
+              className={
+                "footer-readiness" + (checklistAllDone ? " is-ready" : "")
+              }
+              title="Mở danh sách kiểm tra trước khi nộp (?)"
+              aria-expanded={helpOpen}
+              onClick={() => setHelpOpen((open) => !open)}
+            >
+              {checklistAllDone ? (
+                <Check size={12} aria-hidden="true" />
+              ) : (
+                <AlertCircle size={12} aria-hidden="true" />
+              )}
+              <span>
+                Kiểm tra {checklistDone}/{checklistTotal}
+              </span>
+            </button>
+          )}
           <div className="footer-actions">
-            <button
-              type="button"
-              className="nav-btn"
-              disabled={p.idx <= 0 || busy || reloading}
-              onClick={p.prev}
+            <div
+              className="footer-nav-group"
+              role="group"
+              aria-label="Điều hướng mẫu"
             >
-              <ChevronLeft />
-              <span>Trước</span>
-            </button>
-            <button
-              type="button"
-              className="nav-btn"
-              onClick={p.next}
-              disabled={busy || reloading || p.idx >= p.total - 1}
-            >
-              <span>Sau</span>
-              <ChevronRight />
-            </button>
+              <button
+                type="button"
+                className="nav-btn"
+                disabled={p.idx <= 0 || busy || reloading}
+                onClick={p.prev}
+              >
+                <ChevronLeft />
+                <span>Trước</span>
+              </button>
+              {p.total > 0 && (
+                <span
+                  className="footer-nav-pos"
+                  aria-label={`Mẫu ${p.idx + 1} trên ${p.total}`}
+                >
+                  {p.idx + 1}/{p.total}
+                </span>
+              )}
+              <button
+                type="button"
+                className="nav-btn"
+                onClick={p.next}
+                disabled={busy || reloading || p.idx >= p.total - 1}
+              >
+                <span>Sau</span>
+                <ChevronRight />
+              </button>
+            </div>
             <Button
               size="2"
               disabled={frozen || saveIssue?.kind === "conflict"}

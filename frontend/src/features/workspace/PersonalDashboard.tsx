@@ -150,12 +150,19 @@ export function PersonalDashboard({
     let todo = 0;
     let returned = 0;
     let returnedActive = 0;
+    let draftClean = 0;
+    let todoClean = 0;
     let review = 0;
     let reviewPending = 0;
     for (const t of tasks) {
       if (t.state === "done") done++;
-      else if (t.state === "draft") draft++;
-      else todo++;
+      else if (t.state === "draft") {
+        draft++;
+        if (!t.returned) draftClean++;
+      } else {
+        todo++;
+        if (!t.returned) todoClean++;
+      }
       if (t.returned) {
         returned++;
         if (t.state !== "done") returnedActive++;
@@ -167,17 +174,23 @@ export function PersonalDashboard({
     }
     const remaining = tasks.length - done;
     const pct = tasks.length ? Math.round((done / tasks.length) * 100) : 0;
+    const total = tasks.length;
     return {
-      total: tasks.length,
+      total,
       done,
       draft,
       todo,
+      draftClean,
+      todoClean,
       remaining,
       returned,
       returnedActive,
       review,
       reviewPending,
       pct,
+      doneWidth: total ? (done / total) * 100 : 0,
+      returnedWidth: total ? (returnedActive / total) * 100 : 0,
+      draftWidth: total ? (draftClean / total) * 100 : 0,
     };
   }, [tasks]);
 
@@ -287,10 +300,16 @@ export function PersonalDashboard({
                   <h2 id={titleId}>Công việc của tôi</h2>
                   {project && (
                     <span className="ws-dash-meta" title={project}>
-                      {project}
+                      {/^[a-f0-9]{32,}$/i.test(project)
+                        ? project.slice(0, 8)
+                        : project}
                     </span>
                   )}
-                  {actor && <span className="ws-dash-meta">{actor}</span>}
+                  {actor && (
+                    <span className="ws-dash-meta" title={actor}>
+                      {actor}
+                    </span>
+                  )}
                 </div>
                 <div className="ws-dash-actions">
                   <button
@@ -356,25 +375,82 @@ export function PersonalDashboard({
                   aria-valuenow={counts.pct}
                   aria-valuemin={0}
                   aria-valuemax={100}
-                  aria-label="Tiến độ hoàn thành công việc"
+                  aria-label={`Tiến độ hoàn thành công việc: ${counts.done}/${counts.total} (${counts.pct}%)`}
                 >
                   <div
                     className="ws-progress-fill"
-                    style={{ width: `${counts.pct}%` }}
+                    style={{ width: `${counts.doneWidth}%` }}
                   />
+                  {counts.returnedActive > 0 && (
+                    <div
+                      className="ws-progress-seg is-returned"
+                      style={{ width: `${counts.returnedWidth}%` }}
+                    />
+                  )}
+                  {counts.draftClean > 0 && (
+                    <div
+                      className="ws-progress-seg is-draft"
+                      style={{ width: `${counts.draftWidth}%` }}
+                    />
+                  )}
+                </div>
+
+                <div className="ws-progress-legend">
+                  <span className="ws-legend-item">
+                    <span
+                      className="ws-legend-dot is-done"
+                      aria-hidden="true"
+                    />
+                    <span>Đã nộp</span>
+                    <strong>{counts.done}</strong>
+                  </span>
+                  {counts.returnedActive > 0 && (
+                    <span className="ws-legend-item is-warn">
+                      <span
+                        className="ws-legend-dot is-returned"
+                        aria-hidden="true"
+                      />
+                      <span>Trả về</span>
+                      <strong>{counts.returnedActive}</strong>
+                    </span>
+                  )}
+                  <span className="ws-legend-item">
+                    <span
+                      className="ws-legend-dot is-draft"
+                      aria-hidden="true"
+                    />
+                    <span>Đang làm</span>
+                    <strong>{counts.draftClean}</strong>
+                  </span>
+                  <span className="ws-legend-item">
+                    <span
+                      className="ws-legend-dot is-todo"
+                      aria-hidden="true"
+                    />
+                    <span>Chưa làm</span>
+                    <strong>{counts.todoClean}</strong>
+                  </span>
                 </div>
 
                 <div className="ws-stat-grid">
                   <button
                     type="button"
                     className={
-                      "ws-stat-card" +
+                      "ws-stat-card is-accent" +
                       (filter === "remaining" ? " is-active" : "")
                     }
                     onClick={() => setFilter("remaining")}
                   >
                     <span className="ws-stat-label">Còn lại</span>
                     <span className="ws-stat-value">{counts.remaining}</span>
+                    <span className="ws-stat-meter" aria-hidden="true">
+                      <span
+                        className="ws-stat-meter-fill is-accent"
+                        style={{
+                          width: `${counts.total ? (counts.remaining / counts.total) * 100 : 0}%`,
+                        }}
+                      />
+                    </span>
                     <span className="ws-stat-sub">
                       {counts.draft} đang làm · {counts.todo} chưa làm
                     </span>
@@ -391,6 +467,14 @@ export function PersonalDashboard({
                   >
                     <span className="ws-stat-label">Trả về sửa</span>
                     <span className="ws-stat-value">{counts.returned}</span>
+                    <span className="ws-stat-meter" aria-hidden="true">
+                      <span
+                        className="ws-stat-meter-fill is-warn"
+                        style={{
+                          width: `${counts.total ? (counts.returned / counts.total) * 100 : 0}%`,
+                        }}
+                      />
+                    </span>
                     <span className="ws-stat-sub">
                       {counts.returnedActive > 0
                         ? `${counts.returnedActive} cần xử lý`
@@ -401,12 +485,21 @@ export function PersonalDashboard({
                   <button
                     type="button"
                     className={
-                      "ws-stat-card" + (filter === "review" ? " is-active" : "")
+                      "ws-stat-card is-info" +
+                      (filter === "review" ? " is-active" : "")
                     }
                     onClick={() => setFilter("review")}
                   >
                     <span className="ws-stat-label">Duyệt bước 2</span>
                     <span className="ws-stat-value">{counts.review}</span>
+                    <span className="ws-stat-meter" aria-hidden="true">
+                      <span
+                        className="ws-stat-meter-fill is-info"
+                        style={{
+                          width: `${counts.total ? (counts.review / counts.total) * 100 : 0}%`,
+                        }}
+                      />
+                    </span>
                     <span className="ws-stat-sub">
                       {counts.reviewPending} chờ duyệt
                     </span>
@@ -415,12 +508,19 @@ export function PersonalDashboard({
                   <button
                     type="button"
                     className={
-                      "ws-stat-card" + (filter === "done" ? " is-active" : "")
+                      "ws-stat-card is-ok" +
+                      (filter === "done" ? " is-active" : "")
                     }
                     onClick={() => setFilter("done")}
                   >
                     <span className="ws-stat-label">Đã nộp</span>
                     <span className="ws-stat-value">{counts.done}</span>
+                    <span className="ws-stat-meter" aria-hidden="true">
+                      <span
+                        className="ws-stat-meter-fill is-ok"
+                        style={{ width: `${counts.doneWidth}%` }}
+                      />
+                    </span>
                     <span className="ws-stat-sub">
                       Trên tổng {counts.total} mẫu
                     </span>
@@ -433,6 +533,31 @@ export function PersonalDashboard({
                   className="ws-dash-tabs"
                   role="tablist"
                   aria-label="Lọc danh sách công việc"
+                  onKeyDown={(e) => {
+                    const order: DashFilter[] = [
+                      "all",
+                      "remaining",
+                      "returned",
+                      "review",
+                      "done",
+                    ];
+                    const idx = order.indexOf(filter);
+                    let next = -1;
+                    if (e.key === "ArrowRight") next = (idx + 1) % order.length;
+                    else if (e.key === "ArrowLeft")
+                      next = (idx - 1 + order.length) % order.length;
+                    else if (e.key === "Home") next = 0;
+                    else if (e.key === "End") next = order.length - 1;
+                    if (next >= 0) {
+                      e.preventDefault();
+                      setFilter(order[next]);
+                      const tabs =
+                        e.currentTarget.querySelectorAll<HTMLButtonElement>(
+                          '[role="tab"]',
+                        );
+                      tabs[next]?.focus();
+                    }
+                  }}
                 >
                   {(
                     [
@@ -448,6 +573,7 @@ export function PersonalDashboard({
                       type="button"
                       role="tab"
                       aria-selected={filter === key}
+                      tabIndex={filter === key ? 0 : -1}
                       className={
                         "ws-dash-tab" + (filter === key ? " is-active" : "")
                       }
@@ -487,6 +613,7 @@ export function PersonalDashboard({
                       key={t.id}
                       type="button"
                       disabled={!!jumpingId}
+                      aria-current={isCurrent ? "true" : undefined}
                       className={
                         "ws-task-row" +
                         (isCurrent ? " is-current" : "") +
@@ -513,7 +640,7 @@ export function PersonalDashboard({
                         >
                           {modeLabel(t)}
                         </span>
-                        <span className="ws-task-state">
+                        <span className={"ws-task-state is-" + t.state}>
                           {stateLabel(t.state)}
                         </span>
                         {isJumping ? (

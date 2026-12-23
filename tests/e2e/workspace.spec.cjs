@@ -10,8 +10,25 @@ test("workspace, saved layout, comparison and inbox", async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: "Công việc của tôi" }),
   ).toBeVisible();
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const dashboard = page.locator(".ws-dash-dialog");
+  await expect(dashboard.getByRole("progressbar")).toBeVisible();
+  await expect(button("Đóng bảng công việc")).toBeInViewport();
+  expect(
+    await dashboard.evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(1);
+  await page.screenshot({ path: "private/dashboard-laptop.png" });
   await button("Đóng bảng công việc").click();
+  await expect(button(/^Công việc/)).toBeFocused();
+  await page.setViewportSize(viewport);
   await button(/Hiện danh sách phân công/).click();
+  const search = page.getByLabel("Tìm mã ảnh", { exact: true });
+  await search.fill("no-match-xyz");
+  await expect(page.locator(".queue-item")).toHaveCount(0);
+  await button("Xóa tìm kiếm").click();
+  await expect(search).toHaveValue("");
+  await expect(page.locator(".queue-item[aria-current=true]")).toHaveCount(1);
   await page.reload();
   await expect(button(/Ẩn danh sách phân công/)).toBeVisible();
   await button(/Ẩn danh sách phân công/).click();

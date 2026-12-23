@@ -8,7 +8,7 @@ import { Brand } from "../shared/Brand";
 
 import { ThemeToggle } from "../shared/theme";
 
-import { Loader2, ArrowRight, AlertCircle } from "lucide-react";
+import { Loader2, ArrowRight, AlertCircle, Eye, EyeOff } from "lucide-react";
 
 import { Button } from "@radix-ui/themes";
 
@@ -16,6 +16,8 @@ export function Gate({ children }: { children: React.ReactNode }) {
   const [stage, set] = useState("loading");
   const [err, E] = useState("");
   const [busy, B] = useState(false);
+  const [showPw, setShowPw] = useState(false);
+  const [pwLen, setPwLen] = useState(0);
 
   useEffect(() => {
     const channel = new BroadcastChannel("rp-team");
@@ -39,11 +41,17 @@ export function Gate({ children }: { children: React.ReactNode }) {
   const setup = stage === "setup";
   const join = stage === "join";
   const loading = stage === "loading";
+  const modeLabel = setup
+    ? "Thiết lập ban đầu"
+    : join
+      ? "Kích hoạt bằng mã mời"
+      : "Phiên làm việc";
 
   return (
     <div className="entry">
       <div className="gateway">
         <form
+          aria-busy={busy}
           onSubmit={async (e) => {
             e.preventDefault();
             B(true);
@@ -64,6 +72,7 @@ export function Gate({ children }: { children: React.ReactNode }) {
               <Brand />
               <ThemeToggle />
             </div>
+            {!loading && <span className="entry-mode-tag">{modeLabel}</span>}
             <h2>
               {setup
                 ? "Tạo quản trị viên"
@@ -82,8 +91,8 @@ export function Gate({ children }: { children: React.ReactNode }) {
 
           {loading ? (
             !err && (
-              <div className="entry-loading" role="status">
-                <Loader2 size={16} className="rp-spin" />
+              <div className="entry-loading" role="status" aria-live="polite">
+                <Loader2 size={16} className="rp-spin" aria-hidden="true" />
                 <span>Đang kiểm tra phiên đăng nhập…</span>
               </div>
             )
@@ -117,21 +126,51 @@ export function Gate({ children }: { children: React.ReactNode }) {
                 )}
 
                 <div className="entry-field">
-                  <label htmlFor="rp-password">
-                    {join || setup ? "Đặt mật khẩu" : "Mật khẩu"}
-                  </label>
-                  <input
-                    id="rp-password"
-                    type="password"
-                    name="password"
-                    autoComplete={
-                      join || setup ? "new-password" : "current-password"
-                    }
-                    placeholder="Tối thiểu 12 ký tự"
-                    minLength={12}
-                    maxLength={128}
-                    required
-                  />
+                  <div className="entry-label-row">
+                    <label htmlFor="rp-password">
+                      {join || setup ? "Đặt mật khẩu" : "Mật khẩu"}
+                    </label>
+                    {(join || setup) && (
+                      <span
+                        className={
+                          "entry-pw-count" + (pwLen >= 12 ? " is-ok" : "")
+                        }
+                        aria-live="polite"
+                      >
+                        {pwLen >= 12
+                          ? "Đủ độ dài"
+                          : "Còn thiếu " + (12 - pwLen) + " ký tự"}
+                      </span>
+                    )}
+                  </div>
+                  <div className="entry-input-wrap">
+                    <input
+                      id="rp-password"
+                      type={showPw ? "text" : "password"}
+                      name="password"
+                      autoComplete={
+                        join || setup ? "new-password" : "current-password"
+                      }
+                      placeholder="Tối thiểu 12 ký tự"
+                      minLength={12}
+                      maxLength={128}
+                      required
+                      onChange={(e) => setPwLen(e.currentTarget.value.length)}
+                    />
+                    <button
+                      type="button"
+                      className="entry-eye-btn"
+                      aria-label={showPw ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                      aria-pressed={showPw}
+                      onClick={() => setShowPw((v) => !v)}
+                    >
+                      {showPw ? (
+                        <EyeOff size={15} aria-hidden="true" />
+                      ) : (
+                        <Eye size={15} aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -147,16 +186,20 @@ export function Gate({ children }: { children: React.ReactNode }) {
               </Button>
 
               {!setup && (
-                <button
-                  type="button"
-                  className="entry-switch"
-                  onClick={() => {
-                    set(join ? "login" : "join");
-                    E("");
-                  }}
-                >
-                  {join ? "Quay lại đăng nhập" : "Tôi có mã mời"}
-                </button>
+                <div className="entry-nav">
+                  <button
+                    type="button"
+                    className="entry-switch"
+                    onClick={() => {
+                      set(join ? "login" : "join");
+                      E("");
+                      setShowPw(false);
+                      setPwLen(0);
+                    }}
+                  >
+                    {join ? "Quay lại đăng nhập" : "Tôi có mã mời"}
+                  </button>
+                </div>
               )}
             </>
           )}

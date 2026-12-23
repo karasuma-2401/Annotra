@@ -451,6 +451,88 @@
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
 }
 
+.insights-kpi-clickable.is-attention {
+  border-color: var(--ins-accent-border);
+  box-shadow: inset 3px 0 0 var(--ins-accent-solid);
+}
+
+.insights-kpi-meter {
+  display: block;
+  height: 4px;
+  width: 100%;
+  border-radius: var(--ins-radius-pill);
+  background: var(--ins-bg-muted);
+  overflow: hidden;
+  margin: 2px 0;
+}
+
+.insights-kpi-meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--ins-radius-pill);
+  transition: width 0.2s ease;
+}
+
+.insights-kpi-action-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Pipeline Stage Distribution Strip */
+.insights-pipeline {
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--ins-border-subtle);
+  background: var(--ins-bg-subtle);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.insights-pipeline .insights-progress-track {
+  flex: 1 1 200px;
+  min-width: 140px;
+  height: 7px;
+  gap: 1px;
+}
+
+.insights-pipeline-legend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--ins-text-secondary);
+}
+
+.insights-pipeline-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.insights-pipeline-item strong {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--ins-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.insights-pipeline-item.is-zero {
+  opacity: 0.56;
+}
+
+.insights-pipeline-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
 .insights-kpi-label {
   font-size: 11px;
   color: var(--ins-text-muted);
@@ -1384,7 +1466,7 @@
 /* Responsive */
 @media (max-height: 780px) {
   .insights-panel {
-    inset: 18px 2.5vw 14px;
+    inset: 14px 2.2vw 14px;
   }
 
   .insights-header {
@@ -1392,12 +1474,17 @@
   }
 
   .insights-kpis {
-    padding: 7px 14px;
+    padding: 6px 14px;
     gap: 6px;
   }
 
+  .insights-pipeline {
+    padding: 6px 14px;
+    gap: 8px;
+  }
+
   .insights-kpi {
-    padding: 6px 9px;
+    padding: 5px 9px;
   }
 
   .insights-kpi-value {
@@ -1471,6 +1558,9 @@
   .insights-root .insights-btn,
   .insights-root .insights-tab,
   .insights-bar-fill,
+  .insights-kpi-meter-fill,
+  .insights-expand-btn,
+  .insights-sort-btn,
   .insights-batch-card,
   .insights-kpi-clickable,
   .insights-stage-pill-btn {

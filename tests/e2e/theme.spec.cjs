@@ -25,4 +25,15 @@ test("light by default, remembered dark choice and reset",async({page})=>{
   await theme("light");
   await page.setViewportSize({width:390,height:844});
   expect(await page.evaluate(()=>document.body.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.setViewportSize({width:320,height:568});
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(page.locator(".entry-submit")).toBeInViewport();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  const password = page.locator("[name=password]");
+  await expect(password).toHaveAttribute("type", "password");
+  await page.getByRole("button", { name: "Hiện mật khẩu" }).click();
+  await expect(password).toHaveAttribute("type", "text");
+  await page.getByRole("button", { name: "Ẩn mật khẩu" }).click();
+  await expect(password).toHaveAttribute("type", "password");
+  await page.screenshot({path:"private/login-small.png"});
 });

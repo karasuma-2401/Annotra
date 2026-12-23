@@ -20,7 +20,14 @@ import { ThemeToggle } from "../shared/theme";
 
 import { Tool } from "../shared/Tool";
 
-import { Download, LogOut, AlertCircle, Search, Loader2 } from "lucide-react";
+import {
+  Download,
+  LogOut,
+  AlertCircle,
+  Search,
+  Loader2,
+  X,
+} from "lucide-react";
 
 import { download } from "../shared/download";
 
@@ -49,6 +56,15 @@ export function App() {
   const flush = useRef<() => Promise<boolean>>(async () => true);
 
   const completed = tasks.filter((t) => t.state === "done").length;
+  const returnedActive = tasks.filter(
+    (t) => t.returned && t.state !== "done",
+  ).length;
+  const draftClean = tasks.filter(
+    (t) => t.state === "draft" && !t.returned,
+  ).length;
+  const completedPct = tasks.length
+    ? Math.round((completed / tasks.length) * 100)
+    : 0;
 
   useEffect(() => {
     const onFullscreenChange = () => {
@@ -177,7 +193,12 @@ export function App() {
           onOpenChange={setDashOpen}
         />
 
-        <div className="push header-progress">
+        <div
+          className="push header-progress"
+          title={`Đã nộp ${completed}/${tasks.length} (${completedPct}%)${
+            returnedActive ? ` · ${returnedActive} trả về` : ""
+          }${draftClean ? ` · ${draftClean} đang làm` : ""}`}
+        >
           <div className="progress-track">
             <Progress
               value={tasks.length ? (completed / tasks.length) * 100 : 0}
@@ -219,7 +240,9 @@ export function App() {
         </strong>
         <button
           type="button"
-          className="ghost-btn"
+          className="ghost-btn header-logout"
+          aria-label="Đăng xuất"
+          title="Đăng xuất"
           onClick={async () => {
             if (await flush.current()) await logout();
           }}
@@ -243,14 +266,49 @@ export function App() {
               <h3>Phân công</h3>
               <span className="panel-count push">{tasks.length}</span>
             </div>
+            {tasks.length > 0 && (
+              <div className="queue-progress" aria-hidden="true">
+                {completed > 0 && (
+                  <span
+                    className="queue-progress-seg is-done"
+                    style={{ width: `${(completed / tasks.length) * 100}%` }}
+                  />
+                )}
+                {returnedActive > 0 && (
+                  <span
+                    className="queue-progress-seg is-returned"
+                    style={{
+                      width: `${(returnedActive / tasks.length) * 100}%`,
+                    }}
+                  />
+                )}
+                {draftClean > 0 && (
+                  <span
+                    className="queue-progress-seg is-draft"
+                    style={{ width: `${(draftClean / tasks.length) * 100}%` }}
+                  />
+                )}
+              </div>
+            )}
             <div className="queue-controls">
               <div className="search-box">
                 <Search aria-hidden="true" />
                 <input
                   placeholder="Tìm mã ảnh…"
+                  aria-label="Tìm mã ảnh"
                   value={query}
                   onChange={(e) => search(e.target.value)}
                 />
+                {query && (
+                  <button
+                    type="button"
+                    className="search-clear"
+                    aria-label="Xóa tìm kiếm"
+                    onClick={() => search("")}
+                  >
+                    <X aria-hidden="true" />
+                  </button>
+                )}
               </div>
               <select
                 aria-label="Lọc trạng thái mẫu"
@@ -269,7 +327,12 @@ export function App() {
                   type="button"
                   key={t.id}
                   onClick={() => void go(t.id)}
-                  className={"queue-item" + (current === t.id ? " active" : "")}
+                  aria-current={current === t.id ? "true" : undefined}
+                  className={
+                    "queue-item" +
+                    (current === t.id ? " active" : "") +
+                    (t.returned && t.state !== "done" ? " is-returned" : "")
+                  }
                 >
                   <span className={"state-dot " + t.state} aria-hidden="true" />
                   <span className="queue-id" title={t.id}>
