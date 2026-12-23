@@ -37,7 +37,7 @@ def identify(token, scope):
 def prompt(scope):
     url = "https://github.com/settings/tokens/new?scopes=" + scope
     print(
-        "Opening GitHub. Name: rescuepair-"
+        "Opening GitHub. Name: annotra-"
         + scope.split(":")[0]
         + " | Expiration: 90 days"
     )

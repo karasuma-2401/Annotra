@@ -87,6 +87,10 @@ def register(app, db, project, items, events, public_host=None):
         if not re.fullmatch(r"https://[a-z0-9-]+[.]vercel[.]app", frontend):
             raise ValueError("Expected exact Vercel production origin")
         allowed_origins.add(frontend)
+        # Both verified domains serve the same project during the rebrand.
+        domains = {"https://annotra-studio.vercel.app", "https://rescuepair-studio.vercel.app"}
+        if frontend in domains:
+            allowed_origins.update(domains)
 
     meta.create_all(db)
     j = jobs.c

@@ -891,7 +891,7 @@ export default function Insights({
       const result: unknown = await request("release");
       const now = new Date();
       const versionTag = slugifyFilePart((data?.project ?? "").trim().slice(0, 10));
-      let filename = `rescuepair-${versionTag}-pilot-${makeTimestampSlug(now)}.json`;
+      let filename = `annotra-${versionTag}-pilot-${makeTimestampSlug(now)}.json`;
       let jsonText: string;
 
       if (result instanceof Blob) {
@@ -933,7 +933,7 @@ export default function Insights({
     if (!data) return;
     const now = new Date();
     const versionTag = slugifyFilePart(data.project.trim().slice(0, 10));
-    const filename = `rescuepair-${versionTag}-bao-cao-${makeTimestampSlug(now)}.json`;
+    const filename = `annotra-${versionTag}-bao-cao-${makeTimestampSlug(now)}.json`;
     const jsonText = JSON.stringify(data, null, 2);
     const bytes = triggerJsonBlobDownload(jsonText, filename);
     setSnapshotNotice(

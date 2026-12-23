@@ -187,9 +187,7 @@ export function Brand() {
         <rect x="2" y="2" width="18" height="18" rx="1" stroke="currentColor" />
         <rect x="12" y="8" width="18" height="18" rx="1" stroke="#e46636" />
       </svg>
-      <span>
-        RescuePair <em>Studio</em>
-      </span>
+      <span>Annotra</span>
     </div>
   );
 }

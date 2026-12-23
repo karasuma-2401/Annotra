@@ -1,6 +1,8 @@
-# RescuePair Studio v0.2
+# Annotra v0.2
 
-Bản thử nội bộ chỉ chạy trên máy cá nhân. Xem [phạm vi](SPEC-Studio.md) và [kế hoạch dùng chung](CLOUD.md). CVAT vẫn là quy trình chính thức. Chưa dùng để lập GT, báo cáo đồng thuận hay đo PV-human.
+[Mở Annotra](https://annotra-studio.vercel.app) · [Mã nguồn](https://github.com/karasuma-2401/Annotra) · [Hướng dẫn pilot](PILOT.md)
+
+Bản thử nội bộ hỗ trợ chạy cục bộ và trên cloud. Xem [phạm vi](SPEC-Studio.md) và [kế hoạch dùng chung](CLOUD.md). CVAT vẫn là quy trình chính thức. Chưa dùng để lập GT, báo cáo đồng thuận hay đo PV-human.
 
 ## Mở trên Windows
 Chạy Start-Studio.cmd trong thư mục dự án, mở http://127.0.0.1:8765 và giữ cửa sổ server. Ctrl+C để dừng. Nếu đã chạy, mở thẳng địa chỉ trên. Tệp private chứa ảnh nội bộ, lịch sử và ảnh màn hình. Không chia sẻ hoặc đưa thư mục này vào Git, Docker build context hay hosting công khai.

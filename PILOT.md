@@ -1,6 +1,6 @@
-# RescuePair Studio — pilot kỹ thuật
+# Annotra — pilot kỹ thuật
 
-Mở https://rescuepair-studio.vercel.app trên laptop. Lần đầu mặc định sáng. Chuyển Sáng hoặc Tối trên thanh trên cùng. Tùy chọn được nhớ theo trình duyệt. Phím ? mở hướng dẫn và danh sách phím tắt trong editor.
+Mở https://annotra-studio.vercel.app trên laptop. Lần đầu mặc định sáng. Chuyển Sáng hoặc Tối trên thanh trên cùng. Tùy chọn được nhớ theo trình duyệt. Phím ? mở hướng dẫn và danh sách phím tắt trong editor.
 
 ## Dữ liệu và quyền
 
@@ -14,7 +14,7 @@ Mở https://rescuepair-studio.vercel.app trên laptop. Lần đầu mặc đị
 1. Chạy `python dataset.py private/fixture/manifest.json --batch Pilot` để kiểm tra và sao chép vào private/datasets theo SHA-256. Batch khác tạo phiên bản khác. Không tự kích hoạt phiên bản mới trên server. Chỉ đưa dữ liệu pilot đã duyệt vào công cụ. Không trỏ tới split test.
 2. Để kiểm tra JSON quản trị, chạy `python dataset.py <manifest-đúng-phiên-bản> --verify <tệp-json>`. Công cụ tính lại manifest chuẩn R2 từ bản cục bộ và kích thước ảnh đã xác minh nếu hash đầu vào khác.
 3. Chạy `python backup_neon.py` trên Windows với PostgreSQL 18. Bản sao nằm ở private/backups. Dùng `python backup_neon.py <tệp.dpapi>` để kiểm tra lại checksum và restore vào PostgreSQL tạm trên localhost. Bản mã hóa gắn với tài khoản Windows hiện tại, chưa thay thế bản sao ngoại vi. Không chứa ảnh, nhãn ngoài Neon hoặc token phiên. Không ghi đè production.
-4. Khi rollback, dùng deployment Vercel ngay trước phiên bản này và revision ACA rescuepair-studio--0000002. Không đổi STUDIO_PROJECT. Đảm bảo phiên bản cũ còn khả dụng trước khi chuyển lưu lượng.
+4. Khi rollback, dùng deployment Vercel ngay trước phiên bản này và revision ACA rescuepair-studio--0000004. Không đổi STUDIO_PROJECT. Đảm bảo phiên bản cũ còn khả dụng trước khi chuyển lưu lượng.
 
 ## Điều phối batch thử
 

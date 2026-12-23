@@ -1,5 +1,5 @@
 .insights-root {
-  /* Light neutrals aligned with RescuePair Studio */
+  /* Light neutrals aligned with Annotra */
   --ins-bg: var(--bg-surface, #ffffff);
   --ins-bg-subtle: var(--bg-subtle, #f7f9fc);
   --ins-bg-muted: var(--bg-base, #f3f5f8);
@@ -79,7 +79,7 @@
 [data-theme="dark"] .insights-root,
 .dark .insights-root,
 .insights-root.dark {
-  /* Dark neutrals aligned with RescuePair Studio */
+  /* Dark neutrals aligned with Annotra */
   --ins-bg: var(--bg-surface, #16191e);
   --ins-bg-subtle: var(--bg-subtle, #13161b);
   --ins-bg-muted: var(--bg-elevated, #1e2229);

@@ -1,4 +1,4 @@
-name: Studio CI and ACA
+name: Annotra CI and ACA
 on:
   push:
     branches: [dev]
@@ -46,7 +46,7 @@ jobs:
       - name: Build and publish private backend
         id: push
         env:
-          IMAGE: ghcr.io/karasuma-2401/rescuepair-studio
+          IMAGE: ghcr.io/karasuma-2401/annotra
         run: |
           set -euo pipefail
           docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -t "$IMAGE:dev" .
@@ -78,7 +78,7 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - name: Update Studio and check the new revision
+      - name: Update Annotra and check the new revision
         env:
           GH_TOKEN: ${{ github.token }}
           IMAGE: ${{ needs.publish.outputs.image }}
@@ -88,7 +88,7 @@ jobs:
             echo "Superseded by a newer commit"
             exit 0
           fi
-          [[ "$IMAGE" =~ ^ghcr.io/karasuma-2401/rescuepair-studio@sha256:[a-f0-9]{64}$ ]]
+          [[ "$IMAGE" =~ ^ghcr.io/karasuma-2401/annotra@sha256:[a-f0-9]{64}$ ]]
           url="https://management.azure.com/subscriptions/${{ vars.AZURE_SUBSCRIPTION_ID }}/resourceGroups/rg-grpc-mission-control/providers/Microsoft.App/containerApps/rescuepair-studio?api-version=2025-01-01"
           app=$(az rest -m get -u "$url")
           jq -e 'any(.properties.configuration.registries[]?; .server=="ghcr.io")' <<< "$app" >/dev/null || { echo "::error::Configure GHCR read-only registry in ACA first"; exit 1; }

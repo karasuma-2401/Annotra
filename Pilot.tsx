@@ -917,7 +917,7 @@ export function Pilot({ onReload }: PilotProps) {
     try {
       const payload = await apiFetch<unknown>("/api/locked", { method: "GET" });
       const now = new Date();
-      const filename = `rescuepair-locked-sandbox-${makeTimestampSlug(now)}.json`;
+      const filename = `annotra-locked-sandbox-${makeTimestampSlug(now)}.json`;
       const jsonText = JSON.stringify(payload ?? {}, null, 2);
       const bytes = triggerJsonDownload(jsonText, filename);
       setLockedMeta({

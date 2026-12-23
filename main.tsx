@@ -283,7 +283,7 @@ function App() {
           icon={<Download />}
           click={() => {
             api("/export")
-              .then((r) => download(r, "studio-" + actor + "-" + Date.now()))
+              .then((r) => download(r, "annotra-" + actor + "-" + Date.now()))
               .catch((e) => fail((e as Error).message));
           }}
         />

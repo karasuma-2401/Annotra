@@ -2,6 +2,7 @@ const { test, expect } = require("@playwright/test");
 test("light by default, remembered dark choice and reset",async({page})=>{
   await page.emulateMedia({colorScheme:"dark"});
   await page.goto("/");
+  await expect(page).toHaveTitle("Annotra");
   const theme=async mode=>{
     await expect(page.locator("html")).toHaveAttribute("data-theme",mode);
     await expect(page.locator(".radix-themes").first()).toHaveClass(new RegExp(mode));

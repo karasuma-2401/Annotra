@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: rescuepair-studio
+    name: annotra
     runtime: docker
     plan: free
     region: singapore
