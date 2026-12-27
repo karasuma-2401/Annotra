@@ -1409,6 +1409,7 @@ select option {
 }
 
 .viewer {
+  position: relative;
   flex: 1;
   min-height: 0;
   min-width: 0;
@@ -1421,6 +1422,18 @@ select option {
   transition:
     border-color 0.14s ease,
     box-shadow 0.14s ease;
+}
+
+.viewer-loading {
+  position: absolute;
+  inset: 28px 0 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  pointer-events: none;
 }
 
 .viewer[data-focused="true"] {

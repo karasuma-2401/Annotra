@@ -1,6 +1,6 @@
 import React, { useState, useRef } from "react";
 
-import { Minimize2, Maximize2 } from "lucide-react";
+import { Minimize2, Maximize2, Loader2 } from "lucide-react";
 
 export type Box = {
   id: string;
@@ -204,7 +204,7 @@ export function Viewer(p: Props) {
           );
         }}
       >
-        <image href={p.url} width={w} height={h} />
+        {p.url && <image href={p.url} width={w} height={h} />}
         {p.grid &&
           [1, 2].map((n) => (
             <path
@@ -319,6 +319,12 @@ export function Viewer(p: Props) {
           </g>
         )}
       </svg>
+      {!p.url && (
+        <div className="viewer-loading" role="status" aria-live="polite">
+          <Loader2 size={16} className="rp-spin" aria-hidden="true" />
+          <span>Đang tải ảnh…</span>
+        </div>
+      )}
     </section>
   );
 }

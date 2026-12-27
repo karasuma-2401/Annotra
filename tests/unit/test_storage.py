@@ -40,6 +40,47 @@ class StorageTests(unittest.TestCase):
             bucket.project(sha)
         self.assertEqual(error.exception.status_code, 503)
 
+    def test_image_cache_hit_and_eviction(self):
+        from collections import OrderedDict
+        import threading
+
+        payloads = {
+            "a": b"\x89PNG" + b"a" * 60,
+            "b": b"\x89PNG" + b"b" * 60,
+            "c": b"\x89PNG" + b"c" * 60,
+        }
+        from backend.domain.model import digest
+
+        shas = {k: digest(v) for k, v in payloads.items()}
+        objects = {"images/" + shas[k]: v for k, v in payloads.items()}
+        bucket = Bucket.__new__(Bucket)
+        bucket.name = "fake"
+        bucket._image_cache = OrderedDict()
+        bucket._cache_bytes = 0
+        bucket._cache_limit = 140  # fits 2 entries (64 bytes each), evicts oldest on 3rd
+        bucket._cache_lock = threading.Lock()
+        bucket.client = Mock()
+        bucket.client.get_object.side_effect = lambda **kw: {
+            "Body": io.BytesIO(objects[kw["Key"]])
+        }
+
+        self.assertEqual(bucket.image(shas["a"]), payloads["a"])
+        self.assertEqual(bucket.image(shas["a"]), payloads["a"])
+        self.assertEqual(bucket.client.get_object.call_count, 1)
+
+        self.assertEqual(bucket.image(shas["b"]), payloads["b"])
+        self.assertEqual(bucket.client.get_object.call_count, 2)
+        # Touch "a" so "b" becomes LRU
+        self.assertEqual(bucket.image(shas["a"]), payloads["a"])
+        self.assertEqual(bucket.client.get_object.call_count, 2)
+        # Loading "c" evicts "b", keeps "a"
+        self.assertEqual(bucket.image(shas["c"]), payloads["c"])
+        self.assertEqual(bucket.client.get_object.call_count, 3)
+        self.assertEqual(bucket.image(shas["a"]), payloads["a"])
+        self.assertEqual(bucket.client.get_object.call_count, 3)
+        self.assertEqual(bucket.image(shas["b"]), payloads["b"])
+        self.assertEqual(bucket.client.get_object.call_count, 4)
+
     @patch.dict(
         os.environ,
         STUDIO_MODE="cloud",

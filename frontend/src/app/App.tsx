@@ -128,14 +128,11 @@ export function App() {
     });
   }
 
-  async function go(id: string, skipRefresh = false): Promise<boolean> {
+  async function go(id: string): Promise<boolean> {
     if (!id) return false;
     if (id === current) return true;
     if (!(await flush.current())) return false;
     open(id);
-    if (!skipRefresh) {
-      refresh().catch((e) => fail((e as Error).message));
-    }
     return true;
   }
 
@@ -161,7 +158,7 @@ export function App() {
       }
       return;
     }
-    const ok = await go(key, true);
+    const ok = await go(key);
     if (!ok) {
       return "Chưa thể chuyển mẫu do mẫu hiện tại đang bận, có thay đổi chưa lưu hoặc xung đột phiên bản.";
     }
@@ -371,6 +368,10 @@ export function App() {
           <Editor
             key={current + ":" + reloadNonce}
             {...{ current, project, right, flush, idx, left }}
+            sides={tasks[idx]?.sides}
+            prefetch={[tasks[idx + 1], tasks[idx + 2]]
+              .filter((item): item is Job => !!item)
+              .map((item) => ({ id: item.id, sides: item.sides }))}
             modalOpen={dashOpen}
             fullscreen={isFullscreen}
             toggleFullscreen={() => void toggleFullscreen()}
@@ -379,6 +380,15 @@ export function App() {
             inspector={() => togglePanel("right")}
             prev={() => void go(tasks[idx - 1]?.id || "")}
             next={() => void go(tasks[idx + 1]?.id || "")}
+            onDraftSaved={() => {
+              list((prev) =>
+                prev.map((item) =>
+                  item.id === current && item.state === "todo"
+                    ? { ...item, state: "draft" }
+                    : item,
+                ),
+              );
+            }}
             done={async () => {
               const t = await refresh();
               open(

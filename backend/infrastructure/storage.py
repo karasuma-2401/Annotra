@@ -3,6 +3,8 @@
 import json
 import os
 import re
+import threading
+from collections import OrderedDict
 from contextlib import closing
 
 import boto3
@@ -14,6 +16,7 @@ from sqlalchemy.engine import make_url
 from backend.domain.model import digest, load_project, parse_manifest
 
 LIMIT = 32 * 1024 * 1024
+IMAGE_CACHE_BYTES = 48 * 1024 * 1024
 
 
 def cloud_config():
@@ -34,11 +37,15 @@ def cloud_config():
 
 
 class Bucket:
-    def __init__(self):
+    def __init__(self, cache_limit: int = IMAGE_CACHE_BYTES):
         account = os.environ["R2_ACCOUNT_ID"]
         if not re.fullmatch("[a-f0-9]{32}", account):
             raise ValueError("Invalid R2 account")
         self.name = os.environ["R2_BUCKET"]
+        self._image_cache: OrderedDict[str, bytes] = OrderedDict()
+        self._cache_bytes = 0
+        self._cache_limit = max(0, cache_limit)
+        self._cache_lock = threading.Lock()
         self.client = boto3.client(
             "s3",
             region_name="auto",
@@ -70,7 +77,27 @@ class Bucket:
         return parse_manifest(self.read("projects/" + sha, sha))
 
     def image(self, sha):
-        return self.read("images/" + sha, sha)
+        cache = getattr(self, "_image_cache", None)
+        lock = getattr(self, "_cache_lock", None)
+        limit = getattr(self, "_cache_limit", 0)
+        if cache is not None and lock is not None and limit > 0:
+            with lock:
+                hit = cache.get(sha)
+                if hit is not None:
+                    cache.move_to_end(sha)
+                    return hit
+        data = self.read("images/" + sha, sha)
+        if cache is not None and lock is not None and 0 < len(data) <= limit:
+            with lock:
+                existing = cache.pop(sha, None)
+                if existing is not None:
+                    self._cache_bytes -= len(existing)
+                cache[sha] = data
+                self._cache_bytes += len(data)
+                while self._cache_bytes > limit and cache:
+                    _, evicted = cache.popitem(last=False)
+                    self._cache_bytes -= len(evicted)
+        return data
 
     def publish(self, path):
         _, items = load_project(path)

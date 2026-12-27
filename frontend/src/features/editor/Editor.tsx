@@ -8,6 +8,14 @@ import { identity, request } from "../../shared/session";
 
 import { api, ApiError } from "./api";
 
+import {
+  getCachedImage,
+  loadImage,
+  pinTaskImages,
+  prefetchTaskImages,
+  unpinTaskImages,
+} from "./imageCache";
+
 import { get, del, set } from "idb-keyval";
 
 import { download } from "../../shared/download";
@@ -52,6 +60,8 @@ import { WorkflowDialog } from "../workflow/WorkflowDialog";
 type Props = {
   current: string;
   project: string;
+  sides?: string[];
+  prefetch?: { id: string; sides?: string[] }[];
   right: boolean;
   left: boolean;
   modalOpen: boolean;
@@ -65,13 +75,21 @@ type Props = {
   prev: () => void;
   next: () => void;
   done: () => Promise<void>;
+  onDraftSaved?: () => void;
   onWorkflowDone: () => Promise<boolean>;
 };
 
 export function Editor(p: Props) {
   const [t, T] = useState<Task>();
   const [d, D] = useState<Draft>();
-  const [urls, U] = useState<Record<string, string>>({});
+  const [urls, U] = useState<Record<string, string>>(() => {
+    const initial: Record<string, string> = {};
+    for (const side of p.sides ?? []) {
+      const hit = getCachedImage(p.project, identity.name, p.current, side);
+      if (hit) initial[side] = hit;
+    }
+    return initial;
+  });
   const [msg, M] = useState("Đang tải…");
   const [locked, lock] = useState(false);
   const [busy, B] = useState(false);
@@ -134,19 +152,49 @@ export function Editor(p: Props) {
   useEffect(() => {
     let live = true;
     liveRef.current = true;
-    const assets: Record<string, string> = {};
+    const pinnedSides = new Set<string>(p.sides ?? []);
+    if (pinnedSides.size) {
+      pinTaskImages(p.project, identity.name, p.current, [...pinnedSides]);
+    }
+    const imageJobs = new Map<string, Promise<string>>();
+
+    function ensureSide(side: string): Promise<string> {
+      pinnedSides.add(side);
+      let job = imageJobs.get(side);
+      if (!job) {
+        job = loadImage(p.project, identity.name, p.current, side, true);
+        imageJobs.set(side, job);
+      }
+      return job;
+    }
+
+    // Start downloading known sides in parallel with task metadata at t=0.
+    for (const side of p.sides ?? []) {
+      void ensureSide(side)
+        .then((url) => {
+          if (!live) return;
+          urlsRef.current = { ...urlsRef.current, [side]: url };
+          U((prev) => (prev[side] === url ? prev : { ...prev, [side]: url }));
+        })
+        .catch(() => {});
+    }
+
     (async () => {
-      const task: Task = await api(path);
-      const backup = await get(cache).catch(() => undefined);
-      for (const side in task.sizes) {
-        assets[side] = await api(
-          "/image/" + encodeURIComponent(p.current) + "/" + side,
-        );
-      }
-      if (!live) {
-        Object.values(assets).forEach(URL.revokeObjectURL);
-        return;
-      }
+      const [task, backup] = await Promise.all([
+        api(path) as Promise<Task>,
+        get(cache).catch(() => undefined),
+      ]);
+      if (!live) return;
+
+      const taskSides = Object.keys(task.sizes);
+      const sideJobs = taskSides.map((side) =>
+        ensureSide(side).then((url) => {
+          if (!live) return;
+          urlsRef.current = { ...urlsRef.current, [side]: url };
+          U((prev) => (prev[side] === url ? prev : { ...prev, [side]: url }));
+        }),
+      );
+
       rev.current = task.rev;
       let data = task.data;
       if (backup && !task.final) {
@@ -160,11 +208,20 @@ export function Editor(p: Props) {
           download(backup, "recovery");
         }
       }
+
       if (data.revealed) {
-        P(await api("/instruction/" + encodeURIComponent(p.current)));
+        if (typeof task.instruction === "string") {
+          P(task.instruction);
+        } else {
+          void api("/instruction/" + encodeURIComponent(p.current))
+            .then((text) => {
+              if (live) P(text);
+            })
+            .catch(() => {});
+        }
       }
-      urlsRef.current = { ...assets };
-      U(assets);
+
+      // Render workspace & boxes immediately without waiting for heavy PNG transfers.
       T(task);
       D(data);
       latest.current = data;
@@ -176,7 +233,14 @@ export function Editor(p: Props) {
       start.current = Date.now();
       tick(data.seconds);
       M(task.final ? "Đã nộp" : dirty.current ? "Đã phục hồi" : "Đã tải");
-    })().catch((e) => M((e as Error).message));
+
+      await Promise.all(sideJobs);
+      if (live && p.prefetch?.length) {
+        prefetchTaskImages(p.project, identity.name, p.prefetch);
+      }
+    })().catch((e) => {
+      if (live) M((e as Error).message);
+    });
 
     const warn = (e: BeforeUnloadEvent) => {
       if (dirty.current || saving.current || saveIssueRef.current !== null) {
@@ -195,10 +259,7 @@ export function Editor(p: Props) {
       window.removeEventListener("beforeunload", warn);
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("online", onOnline);
-      Object.values(assets).forEach(URL.revokeObjectURL);
-      Object.values(urlsRef.current).forEach((u) => {
-        if (!Object.values(assets).includes(u)) URL.revokeObjectURL(u);
-      });
+      unpinTaskImages(p.project, identity.name, p.current, [...pinnedSides]);
       urlsRef.current = {};
     };
   }, []);
@@ -235,6 +296,7 @@ export function Editor(p: Props) {
           setConfirmReload(false);
           setIssue(null);
           M(submit ? "Đã nộp" : "Đã lưu · v" + rev.current);
+          if (!submit) p.onDraftSaved?.();
         }
         return true;
       } catch (e) {
@@ -305,28 +367,34 @@ export function Editor(p: Props) {
     if (reloadingRef.current || saving.current) return false;
     setReloadingState(true);
     M(successMessage ? "Đang cập nhật mẫu…" : "Đang tải bản máy chủ…");
-    const created: string[] = [];
     try {
       const task: Task = await api(path);
       const nextAssets: Record<string, string> = { ...urlsRef.current };
-      for (const side in task.sizes) {
-        if (!nextAssets[side]) {
-          const url = await api(
-            "/image/" + encodeURIComponent(p.current) + "/" + side,
-          );
+      const missingSides = Object.keys(task.sizes).filter(
+        (side) => !nextAssets[side],
+      );
+      if (missingSides.length) {
+        const fetched = await Promise.all(
+          missingSides.map(async (side) => [
+            side,
+            await loadImage(p.project, identity.name, p.current, side, true),
+          ]),
+        );
+        for (const [side, url] of fetched) {
           nextAssets[side] = url;
-          created.push(url);
         }
       }
       let nextPrompt = "";
       if (task.data.revealed) {
-        nextPrompt = await api("/instruction/" + encodeURIComponent(p.current));
+        nextPrompt =
+          typeof task.instruction === "string"
+            ? task.instruction
+            : await api("/instruction/" + encodeURIComponent(p.current));
       }
       if (!liveRef.current) {
-        created.forEach(URL.revokeObjectURL);
         return false;
       }
-      if (created.length) {
+      if (missingSides.length) {
         urlsRef.current = nextAssets;
         U(nextAssets);
       }
@@ -360,7 +428,6 @@ export function Editor(p: Props) {
       );
       return true;
     } catch (e) {
-      created.forEach(URL.revokeObjectURL);
       if (!liveRef.current) return false;
       setConfirmReload(false);
       const errText =

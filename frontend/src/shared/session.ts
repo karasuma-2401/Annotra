@@ -1,5 +1,11 @@
 export const identity = { name: "", role: "" };
 
+const cleanups = new Set<() => void>();
+
+export function registerLogoutCleanup(fn: () => void) {
+  cleanups.add(fn);
+}
+
 export async function request(path: string, data?: unknown) {
   const res = await fetch("/api/" + path, {
     method: data ? "POST" : "GET",
@@ -20,6 +26,13 @@ export async function request(path: string, data?: unknown) {
 }
 
 export async function logout() {
+  for (const fn of cleanups) {
+    try {
+      fn();
+    } catch {
+      // Ignore cleanup errors during logout
+    }
+  }
   await request("logout", {});
   new BroadcastChannel("rp-team").postMessage("logout");
   location.reload();

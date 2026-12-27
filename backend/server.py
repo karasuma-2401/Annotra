@@ -81,6 +81,27 @@ def assignment(conn, key, u):
     return it, step, latest(u), previous
 
 
+def can_view_image(conn, key, u):
+    if key not in items:
+        raise HTTPException(404)
+    job = conn.execute(
+        sa.select(j.a, j.b).where(j.project == project, j.key == key)
+    ).first()
+    if not job or u not in (job.a, job.b):
+        raise HTTPException(403, "Chưa được phân công")
+    it = items[key]
+    if it["mode"] != "independent" and u != job.a:
+        first_final = conn.scalar(
+            sa.select(c.final)
+            .where(c.project == project, c.key == key, c.actor == job.a)
+            .order_by(c.rev.desc())
+            .limit(1)
+        )
+        if not first_final:
+            raise HTTPException(403, "Đang chờ bước 1")
+    return it
+
+
 @app.get("/api")
 def queue(u=actor_dependency):
     with db.connect() as conn:
@@ -116,6 +137,7 @@ def queue(u=actor_dependency):
                     "mode": mode,
                     "review": review,
                     "returned": job.key in returned and not status,
+                    "sides": list(items[job.key]["images"]),
                     "state": "todo"
                     if status is None
                     else "done"
@@ -136,7 +158,6 @@ def task(key: str, u=actor_dependency):
                 .where(j.project == project, j.key == key, j.b == u)
                 .values(started=True)
             )
-            it, step, last, prev = assignment(conn, key, u)
         rows = trail(conn, audit, project, key)
         if prev and not any(
             r.action == "review_start"
@@ -183,6 +204,9 @@ def task(key: str, u=actor_dependency):
             "rev": last.rev if last else 0,
             "final": bool(last and last.final),
             "data": data,
+            "instruction": it.get("instruction", "Chưa có yêu cầu sinh")
+            if data.get("revealed")
+            else None,
             "run": it.get("run") if it["mode"] == "assisted" else None,
         }
 
@@ -190,7 +214,7 @@ def task(key: str, u=actor_dependency):
 @app.get("/api/image/{key}/{side}")
 def image(key: str, side: str, u=actor_dependency):
     with db.connect() as conn:
-        it = assignment(conn, key, u)[0]
+        it = can_view_image(conn, key, u)
     return serve_image(it, side)
 
 
@@ -198,13 +222,12 @@ def serve_image(it, side):
     if side not in it["images"]:
         raise HTTPException(404)
     info = it["images"][side]
-    data = (
-        bucket.image(info["sha256"])
-        if bucket
-        else (manifest.parent / info["file"]).read_bytes()
-    )
-    if digest(data) != info["sha256"]:
-        raise HTTPException(409, "Ảnh đã thay đổi")
+    if bucket:
+        data = bucket.image(info["sha256"])
+    else:
+        data = (manifest.parent / info["file"]).read_bytes()
+        if digest(data) != info["sha256"]:
+            raise HTTPException(409, "Ảnh đã thay đổi")
     return Response(
         data,
         media_type="image/png"

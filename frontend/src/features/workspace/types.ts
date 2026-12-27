@@ -4,6 +4,7 @@ export type WorkspaceJob = {
   review: boolean;
   state: string;
   returned?: boolean;
+  sides?: string[];
 };
 
 export type WorkspaceRequestFn = (path: string, data?: unknown) => Promise<any>;
