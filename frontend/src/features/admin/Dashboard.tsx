@@ -17,6 +17,8 @@ import {
   ChevronRight,
   Check,
   Copy,
+  Link2,
+  MessageSquare,
   Search,
   History,
   ArrowLeftRight,
@@ -26,6 +28,13 @@ import {
   X,
   Info,
 } from "lucide-react";
+
+import {
+  buildInviteLink,
+  buildInviteMessage,
+  parseInviteNames,
+  type InvitePayload,
+} from "../../shared/inviteLink";
 
 import { NotificationCenter } from "../workspace/NotificationCenter";
 
@@ -90,8 +99,8 @@ export function Dashboard() {
   const [selected, S] = useState<Record<string, number>>({});
   const [a, A] = useState("");
   const [b, B] = useState("");
-  const [invite, I] = useState("");
-  const [copied, setCopied] = useState(false);
+  const [invites, setInvites] = useState<InvitePayload[]>([]);
+  const [copiedKey, setCopiedKey] = useState("");
   const [error, E] = useState("");
   const [notice, N] = useState("");
   const [busy, W] = useState(false);
@@ -105,6 +114,8 @@ export function Dashboard() {
   const [transferError, setTransferError] = useState("");
   const [workflowRow, setWorkflowRow] = useState<Row | null>(null);
 
+  const inviteBoxRef = useRef<HTMLDetailsElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const transferDialogRef = useRef<HTMLDialogElement | null>(null);
   const transferTriggerRef = useRef<HTMLButtonElement | null>(null);
   const workflowTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -138,7 +149,69 @@ export function Dashboard() {
 
   useEffect(() => {
     void run(async () => {});
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
   }, []);
+
+  function copyInviteText(key: string, text: string) {
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopiedKey(key);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedKey("");
+        copyTimerRef.current = null;
+      }, 1800);
+    });
+  }
+
+  async function issueInvites(
+    rawNames: string,
+    role: string,
+    form?: HTMLFormElement,
+  ) {
+    const { names, invalid } = parseInviteNames(rawNames);
+    if (!names.length) {
+      E("Tên tài khoản cần dài 2–32 ký tự (chữ, số, ., _, -).");
+      return;
+    }
+    if (invalid.length) {
+      E(`Tên tài khoản không hợp lệ: ${invalid.join(", ")}.`);
+      return;
+    }
+    await run(async () => {
+      const issued: InvitePayload[] = [];
+      const failed: string[] = [];
+      for (const name of names) {
+        try {
+          const r = await request("members", { name, role });
+          issued.push({ name: r.name, code: r.code });
+        } catch (err) {
+          failed.push(`${name} (${(err as Error).message})`);
+        }
+      }
+      if (issued.length) {
+        setInvites(issued);
+        setCopiedKey("");
+        if (inviteBoxRef.current) {
+          inviteBoxRef.current.open = true;
+        }
+        form?.reset();
+        N(
+          issued.length === 1
+            ? `Đã tạo link mời cho ${issued[0].name}.`
+            : `Đã tạo ${issued.length} link mời.`,
+        );
+      }
+      if (failed.length) {
+        throw new Error(`Không tạo được cho: ${failed.join("; ")}`);
+      }
+    });
+  }
 
   const visible = rows.filter(
     (r) =>
@@ -440,7 +513,7 @@ export function Dashboard() {
               <span className="people-meta">{activeMembers} sẵn sàng</span>
             </div>
 
-            <details className="invite-box">
+            <details className="invite-box" ref={inviteBoxRef}>
               <summary>
                 <UserPlus size={14} />
                 <span>Mời thành viên</span>
@@ -451,21 +524,22 @@ export function Dashboard() {
                   onSubmit={(e) => {
                     e.preventDefault();
                     const form = e.currentTarget;
-                    const values = Object.fromEntries(new FormData(form));
-                    void run(async () => {
-                      const r = await request("members", values);
-                      I(r.name + " / " + r.code);
-                      setCopied(false);
-                      form.reset();
-                    });
+                    const values = Object.fromEntries(
+                      new FormData(form),
+                    ) as Record<string, string>;
+                    void issueInvites(
+                      values.name ?? "",
+                      values.role ?? "both",
+                      form,
+                    );
                   }}
                 >
                   <input
                     name="name"
-                    placeholder="Tên tài khoản"
+                    placeholder="Tên tài khoản (nhiều người cách bằng dấu phẩy)"
                     required
                     minLength={2}
-                    maxLength={32}
+                    maxLength={512}
                   />
                   <select aria-label="Vai trò" name="role">
                     {Object.entries(roles).map(([k, v]) => (
@@ -475,39 +549,119 @@ export function Dashboard() {
                     ))}
                   </select>
                   <Button disabled={busy} variant="soft" size="2" type="submit">
-                    <UserPlus size={14} />
-                    Tạo mã mời
+                    <Link2 size={14} />
+                    Tạo link mời
                   </Button>
                 </form>
 
-                {invite && (
+                {invites.length > 0 && (
                   <div className="ticket">
-                    <span>Mã dùng một lần · 24 giờ</span>
-                    <code>{invite}</code>
-                    <div className="ticket-actions">
+                    <div className="ticket-head">
+                      <span>
+                        Link mời dùng 1 lần · 24 giờ
+                        {invites.length > 1 ? ` (${invites.length} người)` : ""}
+                      </span>
                       <button
                         type="button"
                         className="ticket-btn"
-                        onClick={() => {
-                          void navigator.clipboard
-                            ?.writeText(invite)
-                            .then(() => {
-                              setCopied(true);
-                              setTimeout(() => setCopied(false), 1800);
-                            });
-                        }}
-                      >
-                        {copied ? <Check size={12} /> : <Copy size={12} />}
-                        <span>{copied ? "Đã chép" : "Sao chép"}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="ticket-btn"
-                        onClick={() => I("")}
+                        onClick={() => setInvites([])}
                       >
                         Ẩn mã
                       </button>
                     </div>
+                    <div className="ticket-list">
+                      {invites.map((item) => {
+                        const link = buildInviteLink(item.name, item.code);
+                        const message = buildInviteMessage(
+                          item.name,
+                          item.code,
+                        );
+                        const linkKey = "link:" + item.name;
+                        const msgKey = "msg:" + item.name;
+                        return (
+                          <div key={item.name} className="ticket-item">
+                            <div className="ticket-item-head">
+                              <strong className="ticket-name">
+                                {item.name}
+                              </strong>
+                              <span
+                                className="ticket-link-preview"
+                                title={link}
+                              >
+                                {link}
+                              </span>
+                            </div>
+                            <div className="ticket-actions">
+                              <button
+                                type="button"
+                                className="ticket-btn ticket-btn-primary"
+                                onClick={() => copyInviteText(linkKey, link)}
+                              >
+                                {copiedKey === linkKey ? (
+                                  <Check size={12} />
+                                ) : (
+                                  <Link2 size={12} />
+                                )}
+                                <span>
+                                  {copiedKey === linkKey
+                                    ? "Đã chép link"
+                                    : "Chép link mời"}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                className="ticket-btn"
+                                onClick={() => copyInviteText(msgKey, message)}
+                                title="Sao chép tin nhắn kèm hướng dẫn gửi qua Zalo/Messenger"
+                              >
+                                {copiedKey === msgKey ? (
+                                  <Check size={12} />
+                                ) : (
+                                  <MessageSquare size={12} />
+                                )}
+                                <span>
+                                  {copiedKey === msgKey
+                                    ? "Đã chép"
+                                    : "Chép tin nhắn"}
+                                </span>
+                              </button>
+                            </div>
+                            <code title="Mã dự phòng khi nhập thủ công">
+                              {item.name} / {item.code}
+                            </code>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    {invites.length > 1 && (
+                      <div className="ticket-actions">
+                        <button
+                          type="button"
+                          className="ticket-btn"
+                          onClick={() =>
+                            copyInviteText(
+                              "all",
+                              invites
+                                .map((item) =>
+                                  buildInviteMessage(item.name, item.code),
+                                )
+                                .join("\n\n"),
+                            )
+                          }
+                        >
+                          {copiedKey === "all" ? (
+                            <Check size={12} />
+                          ) : (
+                            <Copy size={12} />
+                          )}
+                          <span>
+                            {copiedKey === "all"
+                              ? "Đã chép tất cả"
+                              : "Chép tất cả tin nhắn"}
+                          </span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -609,6 +763,20 @@ export function Dashboard() {
                         >
                           {m.active ? "Khóa" : "Mở khóa"}
                         </button>
+                        {m.active && !m.joined && (
+                          <button
+                            type="button"
+                            className="person-toggle person-resend"
+                            disabled={busy}
+                            title={`Tạo lại link mời mới (24 giờ) cho ${m.name}`}
+                            onClick={() => {
+                              void issueInvites(m.name, m.role);
+                            }}
+                          >
+                            <Link2 size={11} aria-hidden="true" />
+                            <span>Gửi lại link</span>
+                          </button>
+                        )}
                         {m.active && m.joined && (
                           <Recovery name={m.name} request={request} />
                         )}

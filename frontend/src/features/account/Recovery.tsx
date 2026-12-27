@@ -9,6 +9,8 @@ import {
 
 import { formatError } from "./AccountTools";
 
+import { buildInviteLink, buildRecoveryMessage } from "../../shared/inviteLink";
+
 import {
   KeyRound,
   AlertTriangle,
@@ -17,6 +19,8 @@ import {
   Clock,
   Check,
   Copy,
+  Link2,
+  MessageSquare,
 } from "lucide-react";
 
 export function Recovery({
@@ -36,14 +40,14 @@ export function Recovery({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [code, setCode] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copiedTarget, setCopiedTarget] = useState<string | null>(null);
   const [copyFailed, setCopyFailed] = useState(false);
 
   const clearRecoveryState = useCallback(() => {
     setConfirmed(false);
     setError(null);
     setCode(null);
-    setCopied(false);
+    setCopiedTarget(null);
     setCopyFailed(false);
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current);
@@ -121,18 +125,20 @@ export function Recovery({
     }
   };
 
-  const handleCopy = async () => {
-    if (!code) return;
+  const handleCopy = async (
+    target: "link" | "message" | "code",
+    text: string,
+  ) => {
     setCopyFailed(false);
     try {
       if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(code);
-        setCopied(true);
+        await navigator.clipboard.writeText(text);
+        setCopiedTarget(target);
         if (copyTimerRef.current !== null) {
           window.clearTimeout(copyTimerRef.current);
         }
         copyTimerRef.current = window.setTimeout(() => {
-          setCopied(false);
+          setCopiedTarget(null);
           copyTimerRef.current = null;
         }, 2000);
       } else {
@@ -271,18 +277,62 @@ export function Recovery({
                     <code className="at-code-value">{code}</code>
                     <button
                       type="button"
-                      className="at-btn at-btn-secondary"
-                      onClick={() => void handleCopy()}
+                      className="at-btn at-btn-primary"
+                      onClick={() =>
+                        void handleCopy("link", buildInviteLink(name, code))
+                      }
                     >
-                      {copied ? (
+                      {copiedTarget === "link" ? (
                         <>
                           <Check size={14} aria-hidden="true" />
-                          <span>Đã sao chép</span>
+                          <span>Đã chép link</span>
                         </>
                       ) : (
                         <>
-                          <Copy size={14} aria-hidden="true" />
-                          <span>Sao chép</span>
+                          <Link2 size={14} aria-hidden="true" />
+                          <span>Chép link khôi phục</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <div className="at-meta-row">
+                    <button
+                      type="button"
+                      className="at-btn at-btn-secondary"
+                      onClick={() =>
+                        void handleCopy(
+                          "message",
+                          buildRecoveryMessage(name, code),
+                        )
+                      }
+                    >
+                      {copiedTarget === "message" ? (
+                        <>
+                          <Check size={13} aria-hidden="true" />
+                          <span>Đã chép tin nhắn</span>
+                        </>
+                      ) : (
+                        <>
+                          <MessageSquare size={13} aria-hidden="true" />
+                          <span>Chép tin nhắn</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      className="at-btn at-btn-secondary"
+                      onClick={() => void handleCopy("code", code)}
+                    >
+                      {copiedTarget === "code" ? (
+                        <>
+                          <Check size={13} aria-hidden="true" />
+                          <span>Đã chép mã</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy size={13} aria-hidden="true" />
+                          <span>Chép mã</span>
                         </>
                       )}
                     </button>

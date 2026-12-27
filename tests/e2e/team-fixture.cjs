@@ -12,30 +12,83 @@ async function login(page, name, code) {
   await page.locator("form .rt-Button").click();
   await page.locator("header").waitFor({ timeout: 6000 });
 }
+async function activateByLink(page, link, expectedName) {
+  await page.goto(link);
+  await expect(page.locator(".entry-invite-pill")).toContainText(expectedName);
+  await expect(page.locator("[name=name]")).toHaveValue(expectedName);
+  await expect(page.locator("[name=name]")).toHaveAttribute("readonly", "");
+  expect(await page.evaluate(() => window.location.hash)).toBe("");
+  await page.locator("[name=password]").fill(password);
+  await page.locator("form .rt-Button").click();
+  await page.locator("header").waitFor({ timeout: 6000 });
+}
 async function setup(page) {
   await page.goto("/");
   await page.locator(".gateway input").first().waitFor();
-  await page.screenshot({ path: await page.locator("[name=name]").isEditable() ? "private/login.png" : "private/setup.png" });
+  await page.screenshot({
+    path: (await page.locator("[name=name]").isEditable())
+      ? "private/login.png"
+      : "private/setup.png",
+  });
   await login(page, "admin");
   if ((await page.locator(".person").count()) === 0) {
     await page.waitForSelector("tbody tr");
     if (!(await page.locator(".person").count())) {
       await page.locator("summary").click();
-      for (const name of ["alice", "bob", "minh", "thao", "thanh", "phuong"]) {
-        await page.locator("[name=name]").fill(name);
-        await page.getByText("Tạo mã mời").click();
-        await expect(page.locator(".ticket code")).toContainText(name + " /");
-        const code = (await page.locator(".ticket code").textContent()).split(
-          " / ",
-        )[1];
-        const other = await page
+      // Single invite activated via 1-click invite link
+      await page.locator("[name=name]").fill("alice");
+      await page.getByRole("button", { name: "Tạo link mời" }).click();
+      await expect(page.locator(".ticket code").first()).toContainText(
+        "alice /",
+      );
+      const aliceLink = await page
+        .locator(".ticket-link-preview")
+        .first()
+        .getAttribute("title");
+      const alicePage = await page
+        .context()
+        .browser()
+        .newPage({ baseURL: "http://127.0.0.1:18761" });
+      await activateByLink(alicePage, aliceLink, "alice");
+      await alicePage.close();
+      await page.getByText("Ẩn mã").click();
+
+      // Single invite activated via manual fallback
+      await page.locator("[name=name]").fill("bob");
+      await page.getByRole("button", { name: "Tạo link mời" }).click();
+      await expect(page.locator(".ticket code").first()).toContainText("bob /");
+      const bobCode = (
+        await page.locator(".ticket code").first().textContent()
+      ).split(" / ")[1];
+      const bobPage = await page
+        .context()
+        .browser()
+        .newPage({ baseURL: "http://127.0.0.1:18761" });
+      await login(bobPage, "bob", bobCode);
+      await bobPage.close();
+      await page.getByText("Ẩn mã").click();
+
+      // Batch invite multiple members at once and activate via 1-click links
+      const batchNames = ["minh", "thao", "thanh", "phuong"];
+      await page.locator("[name=name]").fill(batchNames.join(", "));
+      await page.getByRole("button", { name: "Tạo link mời" }).click();
+      await expect(page.locator(".ticket-item")).toHaveCount(batchNames.length);
+      for (let i = 0; i < batchNames.length; i++) {
+        const name = batchNames[i];
+        const link = await page
+          .locator(".ticket-item")
+          .nth(i)
+          .locator(".ticket-link-preview")
+          .getAttribute("title");
+        const memberPage = await page
           .context()
           .browser()
           .newPage({ baseURL: "http://127.0.0.1:18761" });
-        await login(other, name, code);
-        await other.close();
-        await page.getByText("Ẩn mã").click();
+        await activateByLink(memberPage, link, name);
+        await memberPage.close();
       }
+      await page.getByText("Ẩn mã").click();
+
       await page.locator("summary").click();
       await page.getByLabel("Làm mới").click();
       await page.getByLabel("Chọn tất cả").check();
@@ -50,4 +103,4 @@ async function setup(page) {
   await page.locator(".gateway input").first().waitFor();
   await login(page, "alice");
 }
-module.exports = { login, setup };
+module.exports = { login, activateByLink, setup };

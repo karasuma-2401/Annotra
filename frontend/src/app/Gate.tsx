@@ -1,6 +1,12 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 
 import { request, identity } from "../shared/session";
+
+import {
+  parseInviteHash,
+  parseManualInvite,
+  type InvitePayload,
+} from "../shared/inviteLink";
 
 import { Dashboard } from "../features/admin/Dashboard";
 
@@ -8,7 +14,14 @@ import { Brand } from "../shared/Brand";
 
 import { ThemeToggle } from "../shared/theme";
 
-import { Loader2, ArrowRight, AlertCircle, Eye, EyeOff } from "lucide-react";
+import {
+  Loader2,
+  ArrowRight,
+  AlertCircle,
+  Eye,
+  EyeOff,
+  Link2,
+} from "lucide-react";
 
 import { Button } from "@radix-ui/themes";
 
@@ -17,23 +30,73 @@ export function Gate({ children }: { children: React.ReactNode }) {
   const [err, E] = useState("");
   const [busy, B] = useState(false);
   const [showPw, setShowPw] = useState(false);
+  const [showCode, setShowCode] = useState(false);
   const [pwLen, setPwLen] = useState(0);
+  const [joinName, setJoinName] = useState("");
+  const [joinCode, setJoinCode] = useState("");
+  const [fromLink, setFromLink] = useState(false);
+  const passwordInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     const channel = new BroadcastChannel("rp-team");
     channel.onmessage = () => location.reload();
+
+    function consumeHash(): InvitePayload | null {
+      const parsed = parseInviteHash(window.location.hash);
+      if (parsed) {
+        window.history.replaceState(
+          null,
+          "",
+          window.location.pathname + window.location.search,
+        );
+      }
+      return parsed;
+    }
+
+    const linkInvite = consumeHash();
+    const onHashChange = () => {
+      const next = consumeHash();
+      if (!next) return;
+      setJoinName(next.name);
+      setJoinCode(next.code);
+      setFromLink(true);
+      E("");
+      set((prev) =>
+        prev === "admin" || prev === "editor" || prev === "setup"
+          ? prev
+          : "join",
+      );
+    };
+    window.addEventListener("hashchange", onHashChange);
+
     request("session")
       .then((r) => {
         if (r.user) {
           Object.assign(identity, r.user);
           set(r.user.role === "admin" ? "admin" : "editor");
+        } else if (r.setup) {
+          set("setup");
+        } else if (linkInvite) {
+          setJoinName(linkInvite.name);
+          setJoinCode(linkInvite.code);
+          setFromLink(true);
+          set("join");
         } else {
-          set(r.setup ? "setup" : "login");
+          set("login");
         }
       })
       .catch((e) => E((e as Error).message));
-    return () => channel.close();
+    return () => {
+      window.removeEventListener("hashchange", onHashChange);
+      channel.close();
+    };
   }, []);
+
+  useEffect(() => {
+    if (stage === "join" && fromLink) {
+      passwordInputRef.current?.focus();
+    }
+  }, [stage, fromLink]);
 
   if (stage === "editor") return <>{children}</>;
   if (stage === "admin") return <Dashboard />;
@@ -44,7 +107,9 @@ export function Gate({ children }: { children: React.ReactNode }) {
   const modeLabel = setup
     ? "Thiết lập ban đầu"
     : join
-      ? "Kích hoạt bằng mã mời"
+      ? fromLink
+        ? "Kích hoạt qua link mời"
+        : "Kích hoạt bằng mã mời"
       : "Phiên làm việc";
 
   return (
@@ -56,7 +121,20 @@ export function Gate({ children }: { children: React.ReactNode }) {
             e.preventDefault();
             B(true);
             E("");
-            const values = Object.fromEntries(new FormData(e.currentTarget));
+            const rawValues = Object.fromEntries(
+              new FormData(e.currentTarget),
+            ) as Record<string, string>;
+            const values: Record<string, string> = {
+              ...rawValues,
+              name: (rawValues.name ?? "").trim(),
+            };
+            if (join) {
+              const parsed = parseManualInvite(rawValues.invite ?? joinCode);
+              values.invite = parsed.code;
+              if (!values.name && parsed.name) {
+                values.name = parsed.name;
+              }
+            }
             try {
               await request("login", values);
               new BroadcastChannel("rp-team").postMessage("change");
@@ -84,7 +162,9 @@ export function Gate({ children }: { children: React.ReactNode }) {
               {setup
                 ? "Đặt mật khẩu cho tài khoản quản trị trên máy này."
                 : join
-                  ? "Dùng mã mời do quản trị viên cung cấp."
+                  ? fromLink
+                    ? "Đã điền sẵn thông tin mời. Bạn chỉ cần đặt mật khẩu để bắt đầu."
+                    : "Nhập mã mời hoặc dán trực tiếp link mời do quản trị viên gửi."
                   : "Dùng tài khoản được cấp cho dự án."}
             </small>
           </div>
@@ -99,29 +179,87 @@ export function Gate({ children }: { children: React.ReactNode }) {
           ) : (
             <>
               <div className="entry-fields">
+                {join && fromLink && (
+                  <div className="entry-invite-pill" role="status">
+                    <Link2 size={14} aria-hidden="true" />
+                    <span>
+                      Link mời hợp lệ cho{" "}
+                      <strong className="entry-mono">{joinName}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      className="entry-inline-btn"
+                      onClick={() => setFromLink(false)}
+                    >
+                      Sửa mã
+                    </button>
+                  </div>
+                )}
+
                 <div className="entry-field">
                   <label htmlFor="rp-username">Tên tài khoản</label>
-                  <input
-                    id="rp-username"
-                    name="name"
-                    autoComplete="username"
-                    readOnly={setup}
-                    defaultValue={setup ? "admin" : ""}
-                    pattern={"[A-Za-z0-9_.\\-]{2,32}"}
-                    required
-                  />
+                  {join ? (
+                    <input
+                      id="rp-username"
+                      name="name"
+                      autoComplete="username"
+                      readOnly={fromLink}
+                      value={joinName}
+                      onChange={(e) => setJoinName(e.target.value)}
+                      pattern={"[A-Za-z0-9_.\\-]{2,32}"}
+                      required
+                    />
+                  ) : (
+                    <input
+                      id="rp-username"
+                      name="name"
+                      autoComplete="username"
+                      readOnly={setup}
+                      defaultValue={setup ? "admin" : ""}
+                      pattern={"[A-Za-z0-9_.\\-]{2,32}"}
+                      required
+                    />
+                  )}
                 </div>
 
-                {join && (
+                {join && fromLink && (
+                  <input type="hidden" name="invite" value={joinCode} />
+                )}
+
+                {join && !fromLink && (
                   <div className="entry-field">
-                    <label htmlFor="rp-invite">Mã mời</label>
-                    <input
-                      id="rp-invite"
-                      name="invite"
-                      required
-                      type="password"
-                      autoComplete="off"
-                    />
+                    <label htmlFor="rp-invite">Mã mời hoặc link mời</label>
+                    <div className="entry-input-wrap">
+                      <input
+                        id="rp-invite"
+                        name="invite"
+                        required
+                        type={showCode ? "text" : "password"}
+                        autoComplete="off"
+                        placeholder="Dán mã mời hoặc link mời"
+                        value={joinCode}
+                        onChange={(e) => {
+                          const parsed = parseManualInvite(e.target.value);
+                          setJoinCode(parsed.code);
+                          if (parsed.name && !joinName.trim()) {
+                            setJoinName(parsed.name);
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="entry-eye-btn"
+                        aria-label={showCode ? "Ẩn mã mời" : "Hiện mã mời"}
+                        aria-pressed={showCode}
+                        onClick={() => setShowCode((v) => !v)}
+                      >
+                        {showCode ? (
+                          <EyeOff size={15} aria-hidden="true" />
+                        ) : (
+                          <Eye size={15} aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
                   </div>
                 )}
 
@@ -145,6 +283,7 @@ export function Gate({ children }: { children: React.ReactNode }) {
                   </div>
                   <div className="entry-input-wrap">
                     <input
+                      ref={passwordInputRef}
                       id="rp-password"
                       type={showPw ? "text" : "password"}
                       name="password"
@@ -194,6 +333,10 @@ export function Gate({ children }: { children: React.ReactNode }) {
                       set(join ? "login" : "join");
                       E("");
                       setShowPw(false);
+                      setShowCode(false);
+                      setFromLink(false);
+                      setJoinName("");
+                      setJoinCode("");
                       setPwLen(0);
                     }}
                   >
