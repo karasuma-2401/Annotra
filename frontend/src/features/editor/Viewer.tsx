@@ -1,4 +1,4 @@
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect } from "react";
 
 import { Minimize2, Maximize2, Loader2, Check, Trash2 } from "lucide-react";
 
@@ -6,11 +6,17 @@ import { useLocale } from "../../shared/i18n";
 
 import { type BoxDiffKind } from "./reviewDiff";
 
+export type ShapeType = "bbox" | "polygon" | "obb" | "keypoint";
+
 export type Box = {
   id: string;
   side: string;
   cls: string;
   xy: number[];
+  shape?: ShapeType;
+  points?: [number, number][];
+  angle?: number;
+  confidence?: number | null;
   source: number | null;
   decision: string;
   new: string;
@@ -19,6 +25,13 @@ export type Box = {
   occ: string;
   notes: string;
   attrs?: Record<string, string | boolean>;
+};
+
+export type ShapeEditPayload = {
+  xy: number[];
+  shape: ShapeType;
+  points?: [number, number][];
+  angle?: number;
 };
 
 export const colors = ["#f0b429", "#2ec4b6", "#a78bfa", "#f46873", "#4ea8de"];
@@ -33,6 +46,25 @@ export function orderSides(sizes: Record<string, number[]>): string[] {
   return Object.keys(sizes).sort((a, b) => rank(a) - rank(b));
 }
 
+function boundsFromPoints(
+  pts: [number, number][],
+  w: number,
+  h: number,
+): number[] {
+  const xs = pts.map((pt) => pt[0]);
+  const ys = pts.map((pt) => pt[1]);
+  const x1 = clip(Math.min(...xs), 0, w);
+  const y1 = clip(Math.min(...ys), 0, h);
+  const x2 = clip(Math.max(...xs), 0, w);
+  const y2 = clip(Math.max(...ys), 0, h);
+  return [
+    x1,
+    y1,
+    Math.max(x2, Math.min(w, x1 + 1)),
+    Math.max(y2, Math.min(h, y1 + 1)),
+  ];
+}
+
 type Props = {
   name: string;
   url: string;
@@ -42,6 +74,8 @@ type Props = {
   hovered?: string;
   focusDim?: boolean;
   hiddenClasses?: Set<string>;
+  minConfidence?: number;
+  drawShape?: ShapeType;
   showDiff?: boolean;
   diffById?: Record<string, { kind: BoxDiffKind; before?: Box }>;
   removedBoxes?: Box[];
@@ -59,27 +93,89 @@ type Props = {
   pick: (id: string) => void;
   onHover?: (id: string) => void;
   edit: (id: string, xy: number[]) => void;
+  onEditShape?: (id: string, payload: ShapeEditPayload) => void;
   onQuickAccept?: (box: Box) => void;
   onQuickRemove?: (box: Box) => void;
   onQuickClass?: (box: Box, cls: string) => void;
   readonly: boolean;
 };
 
+type DragState = {
+  id: string;
+  kind: string;
+  shape: ShapeType;
+  a: number;
+  b: number;
+  q: number[];
+  pts: [number, number][];
+  angle: number;
+  vidx: number;
+  client: number[];
+  cam: typeof base;
+};
+
+type PreviewState = {
+  xy: number[];
+  shape: ShapeType;
+  points?: [number, number][];
+  angle?: number;
+};
+
 export function Viewer(p: Props) {
-  const { t } = useLocale();
+  const { t, lang } = useLocale();
   const [w, h] = p.size;
   const { x, y, z } = p.cam;
   const [pos, setPos] = useState("—");
-  const [preview, set] = useState<number[] | null>(null);
-  const drag = useRef<{
-    id: string;
-    kind: string;
-    a: number;
-    b: number;
-    q: number[];
-    client: number[];
-    cam: typeof base;
-  } | null>(null);
+  const [preview, setPreview] = useState<PreviewState | null>(null);
+  const [polyDraft, setPolyDraft] = useState<[number, number][]>([]);
+  const [cursorPt, setCursorPt] = useState<[number, number] | null>(null);
+  const drag = useRef<DragState | null>(null);
+
+  const drawShape: ShapeType = p.drawShape || "bbox";
+  const s = Math.max(w, h) / 600 / z;
+
+  // Clear in-progress polygon draft when leaving draw mode or switching shape
+  useEffect(() => {
+    if (p.mode !== "draw" || drawShape !== "polygon" || p.readonly) {
+      setPolyDraft([]);
+    }
+  }, [p.mode, drawShape, p.readonly]);
+
+  // Keyboard shortcuts for in-progress polygon (Enter to close, Backspace to undo vertex, Esc to cancel)
+  useEffect(() => {
+    if (!polyDraft.length) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Enter" && polyDraft.length >= 3) {
+        e.preventDefault();
+        commitPolygon(polyDraft);
+      } else if (e.key === "Backspace") {
+        e.preventDefault();
+        setPolyDraft((prev) => prev.slice(0, -1));
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        setPolyDraft([]);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [polyDraft]);
+
+  function commitShape(id: string, payload: ShapeEditPayload) {
+    if (p.onEditShape) {
+      p.onEditShape(id, payload);
+    } else {
+      p.edit(id, payload.xy);
+    }
+  }
+
+  function commitPolygon(pts: [number, number][]) {
+    if (pts.length < 3) return;
+    const xy = boundsFromPoints(pts, w, h);
+    if (xy[2] > xy[0] && xy[3] > xy[1]) {
+      commitShape("", { xy, shape: "polygon", points: pts });
+    }
+    setPolyDraft([]);
+  }
 
   function point(e: React.MouseEvent<SVGSVGElement>): [number, number] {
     const ctm = e.currentTarget.getScreenCTM();
@@ -94,28 +190,69 @@ export function Viewer(p: Props) {
     const el = e.target as SVGElement;
     let id = el.dataset.id || "";
     let kind = el.dataset.kind || "move";
-    if (e.button === 1 || p.mode === "pan" || p.spacePan || e.shiftKey)
+    const vidx = el.dataset.vidx ? Number(el.dataset.vidx) : -1;
+
+    if (e.button === 1 || p.mode === "pan" || p.spacePan || e.shiftKey) {
       kind = "pan";
-    else if (p.disableDrawing) {
+    } else if (p.disableDrawing) {
       kind = "pan";
-    } else if (a < 0 || a > w || b < 0 || b > h) return;
-    else if (p.mode === "draw") {
+    } else if (a < 0 || a > w || b < 0 || b > h) {
+      return;
+    } else if (p.mode === "draw") {
+      if (p.readonly) return;
+      if (drawShape === "polygon") {
+        // Close polygon if clicking close to the first vertex
+        if (polyDraft.length >= 3) {
+          const [fx, fy] = polyDraft[0];
+          const dist = Math.hypot(a - fx, b - fy);
+          if (dist <= 12 * s) {
+            commitPolygon(polyDraft);
+            return;
+          }
+        }
+        setPolyDraft((prev) => [...prev, [clip(a, 0, w), clip(b, 0, h)]]);
+        return;
+      }
+      if (drawShape === "keypoint") {
+        const px = clip(a, 0, w);
+        const py = clip(b, 0, h);
+        const r = Math.max(4, Math.round(6 * s));
+        const xy = [
+          clip(px - r, 0, w),
+          clip(py - r, 0, h),
+          clip(px + r, 0, w),
+          clip(py + r, 0, h),
+        ];
+        if (xy[2] <= xy[0]) xy[2] = Math.min(w, xy[0] + 2);
+        if (xy[3] <= xy[1]) xy[3] = Math.min(h, xy[1] + 2);
+        commitShape("", { xy, shape: "keypoint", points: [[px, py]] });
+        return;
+      }
       kind = "draw";
       id = "";
     } else if (!id) {
       p.pick("");
       return;
     }
+
     if (kind !== "pan") {
       p.pick(id);
       if (p.readonly) return;
     }
+
+    const targetBox = p.boxes.find((o) => o.id === id);
+    const shape: ShapeType =
+      kind === "draw" ? drawShape : (targetBox?.shape as ShapeType) || "bbox";
     drag.current = {
       a,
       b,
       id,
       kind,
-      q: p.boxes.find((o) => o.id === id)?.xy || [a, b, a, b],
+      shape,
+      q: targetBox?.xy || [a, b, a, b],
+      pts: (targetBox?.points || []).map((pt) => [pt[0], pt[1]]),
+      angle: targetBox?.angle || 0,
+      vidx,
       client: [e.clientX, e.clientY],
       cam: p.cam,
     };
@@ -124,9 +261,15 @@ export function Viewer(p: Props) {
 
   function move(e: React.PointerEvent<SVGSVGElement>) {
     const [i, j] = point(e);
+    const ci = clip(i, 0, w);
+    const cj = clip(j, 0, h);
+    setPos(ci + " × " + cj);
+    if (polyDraft.length) {
+      setCursorPt([ci, cj]);
+    }
     const d = drag.current;
-    setPos(clip(i, 0, w) + " × " + clip(j, 0, h));
     if (!d) return;
+
     if (d.kind === "pan") {
       const ctm = e.currentTarget.getScreenCTM();
       if (!ctm) return;
@@ -138,37 +281,100 @@ export function Viewer(p: Props) {
       });
       return;
     }
+
     const [l, tY, r, b] = d.q;
+    if (d.kind === "rotate") {
+      const cx = (l + r) / 2;
+      const cy = (tY + b) / 2;
+      let deg = (Math.atan2(j - cy, i - cx) * 180) / Math.PI + 90;
+      if (deg > 180) deg -= 360;
+      if (deg < -180) deg += 360;
+      deg = Math.round(deg);
+      setPreview({ xy: d.q, shape: "obb", angle: deg });
+      return;
+    }
+
+    if (d.kind === "vtx" && d.shape === "polygon" && d.vidx >= 0) {
+      const nextPts = d.pts.map((pt, idx): [number, number] =>
+        idx === d.vidx ? [ci, cj] : pt,
+      );
+      setPreview({
+        xy: boundsFromPoints(nextPts, w, h),
+        shape: "polygon",
+        points: nextPts,
+      });
+      return;
+    }
+
     if (d.kind === "move") {
+      if (d.shape === "keypoint") {
+        const half = Math.max(4, Math.round(6 * s));
+        const xy = [
+          clip(ci - half, 0, w),
+          clip(cj - half, 0, h),
+          clip(ci + half, 0, w),
+          clip(cj + half, 0, h),
+        ];
+        if (xy[2] <= xy[0]) xy[2] = Math.min(w, xy[0] + 2);
+        if (xy[3] <= xy[1]) xy[3] = Math.min(h, xy[1] + 2);
+        setPreview({ xy, shape: "keypoint", points: [[ci, cj]] });
+        return;
+      }
       const dx = clip(i - d.a, -l, w - r);
       const dy = clip(j - d.b, -tY, h - b);
-      set([l + dx, tY + dy, r + dx, b + dy]);
-    } else if (d.kind === "draw") {
-      const cx = clip(i, 0, w);
-      const cy = clip(j, 0, h);
-      set([
-        Math.min(d.a, cx),
-        Math.min(d.b, cy),
-        Math.max(d.a, cx),
-        Math.max(d.b, cy),
-      ]);
-    } else {
-      const [x1, y1, x2, y2] = [
-        d.kind[0] === "l" ? clip(i, 0, w) : l,
-        d.kind[1] === "t" ? clip(j, 0, h) : tY,
-        d.kind[0] === "r" ? clip(i, 0, w) : r,
-        d.kind[1] === "b" ? clip(j, 0, h) : b,
-      ];
-      set([
+      if (d.shape === "polygon" && d.pts.length >= 3) {
+        const nextPts = d.pts.map(([px, py]): [number, number] => [
+          px + dx,
+          py + dy,
+        ]);
+        setPreview({
+          xy: [l + dx, tY + dy, r + dx, b + dy],
+          shape: "polygon",
+          points: nextPts,
+        });
+      } else {
+        setPreview({
+          xy: [l + dx, tY + dy, r + dx, b + dy],
+          shape: d.shape,
+          angle: d.angle,
+        });
+      }
+      return;
+    }
+
+    if (d.kind === "draw") {
+      setPreview({
+        xy: [
+          Math.min(d.a, ci),
+          Math.min(d.b, cj),
+          Math.max(d.a, ci),
+          Math.max(d.b, cj),
+        ],
+        shape: d.shape === "obb" ? "obb" : "bbox",
+        angle: 0,
+      });
+      return;
+    }
+
+    // Corner resize handles (lt, rt, lb, rb)
+    const [x1, y1, x2, y2] = [
+      d.kind[0] === "l" ? ci : l,
+      d.kind[1] === "t" ? cj : tY,
+      d.kind[0] === "r" ? ci : r,
+      d.kind[1] === "b" ? cj : b,
+    ];
+    setPreview({
+      xy: [
         Math.min(x1, x2),
         Math.min(y1, y2),
         Math.max(x1, x2),
         Math.max(y1, y2),
-      ]);
-    }
+      ],
+      shape: d.shape,
+      angle: d.angle,
+    });
   }
 
-  const s = Math.max(w, h) / 600 / z;
   const sideLabel =
     p.name === "before"
       ? t("sideBefore")
@@ -176,8 +382,11 @@ export function Viewer(p: Props) {
         ? t("sideAfter")
         : t("sideReal");
 
+  const minConf = p.minConfidence ?? 0;
   const visibleBoxes = p.boxes.filter(
-    (b) => !p.hiddenClasses || !p.hiddenClasses.has(b.cls),
+    (b) =>
+      (!p.hiddenClasses || !p.hiddenClasses.has(b.cls)) &&
+      (b.confidence == null || b.confidence >= minConf),
   );
   const focusTarget = p.hovered || p.selected;
   const dimInactive = !!(p.focusDim && focusTarget && visibleBoxes.length > 1);
@@ -223,6 +432,13 @@ export function Viewer(p: Props) {
         <span className="caption-dim">
           {w} × {h}
         </span>
+        {polyDraft.length > 0 && (
+          <span className="caption-poly-hint">
+            {lang === "en"
+              ? `Polygon: ${polyDraft.length} pts (click start / Enter to close)`
+              : `Đa giác: ${polyDraft.length} điểm (bấm điểm đầu / Enter để đóng)`}
+          </span>
+        )}
         <span className="caption-pos">{pos}</span>
         <button
           type="button"
@@ -240,25 +456,35 @@ export function Viewer(p: Props) {
           viewBox={[viewX, viewY, viewW, viewH].join(" ")}
           onPointerDown={start}
           onPointerMove={move}
+          onDoubleClick={() => {
+            if (
+              p.mode === "draw" &&
+              drawShape === "polygon" &&
+              polyDraft.length >= 3
+            ) {
+              commitPolygon(polyDraft);
+            }
+          }}
           onPointerLeave={() => {
             if (!drag.current) setPos("—");
+            setCursorPt(null);
           }}
           onPointerCancel={() => {
             drag.current = null;
-            set(null);
+            setPreview(null);
           }}
           onPointerUp={() => {
             const d = drag.current;
             if (
               d &&
               preview &&
-              preview[2] > preview[0] &&
-              preview[3] > preview[1]
+              preview.xy[2] > preview.xy[0] &&
+              preview.xy[3] > preview.xy[1]
             ) {
-              p.edit(d.id, preview);
+              commitShape(d.id, preview);
             }
             drag.current = null;
-            set(null);
+            setPreview(null);
           }}
           onWheel={(e) => {
             if (drag.current) return;
@@ -330,8 +556,17 @@ export function Viewer(p: Props) {
               const isFocused = o.id === focusTarget;
               const dimmed = dimInactive && !isFocused;
               const diffInfo = p.showDiff ? p.diffById?.[o.id] : undefined;
-              const [a, b, c, d] =
-                preview && drag.current?.id === o.id ? preview : o.xy;
+              const isDraggingThis = preview && drag.current?.id === o.id;
+              const [a, b, c, d] = isDraggingThis ? preview.xy : o.xy;
+              const shape: ShapeType = (o.shape as ShapeType) || "bbox";
+              const pts: [number, number][] =
+                isDraggingThis && preview.points
+                  ? preview.points
+                  : o.points || [];
+              const angle =
+                isDraggingThis && preview.angle !== undefined
+                  ? preview.angle
+                  : o.angle || 0;
               const baseColor =
                 o.valid === "ambiguous"
                   ? "#cfd5df"
@@ -351,13 +586,148 @@ export function Viewer(p: Props) {
                   : diffInfo?.kind === "modified"
                     ? "~ "
                     : "";
+              const confSuffix =
+                o.confidence != null
+                  ? ` ${Math.round(o.confidence * 100)}%`
+                  : "";
               const labelText = active
-                ? `${diffPrefix}${numText} ${o.cls}`
-                : `${diffPrefix}${numText}`;
+                ? `${diffPrefix}${numText} ${o.cls}${confSuffix}`
+                : `${diffPrefix}${numText}${confSuffix}`;
               const tagW = active
                 ? Math.max(36, labelText.length * 6.8 + 12)
                 : Math.max(20, labelText.length * 7.2 + 9);
               const tagY = b - 18 * s >= 0 ? b - 18 * s : b + 2 * s;
+
+              // --- KEYPOINT SHAPE ---
+              if (shape === "keypoint") {
+                const kx = pts[0]?.[0] ?? (a + c) / 2;
+                const ky = pts[0]?.[1] ?? (b + d) / 2;
+                return (
+                  <g
+                    key={o.id}
+                    opacity={dimmed ? 0.18 : 1}
+                    onMouseEnter={() => p.onHover?.(o.id)}
+                    onMouseLeave={() => p.onHover?.("")}
+                  >
+                    <circle
+                      pointerEvents="none"
+                      cx={kx}
+                      cy={ky}
+                      r={(active ? 9 : 7) * s}
+                      fill="none"
+                      stroke="rgba(0,0,0,0.8)"
+                      strokeWidth={2.5 * s}
+                    />
+                    <circle
+                      data-id={o.id}
+                      data-kind="move"
+                      cx={kx}
+                      cy={ky}
+                      r={(active ? 8 : 6) * s}
+                      fill={color}
+                      fillOpacity={0.35}
+                      stroke={color}
+                      strokeWidth={2 * s}
+                      style={{ cursor: p.readonly ? "default" : "move" }}
+                    />
+                    <circle
+                      pointerEvents="none"
+                      cx={kx}
+                      cy={ky}
+                      r={2.2 * s}
+                      fill="#ffffff"
+                    />
+                    <g
+                      pointerEvents="none"
+                      transform={`translate(${kx + 10 * s},${Math.max(0, ky - 8 * s)}) scale(${s})`}
+                    >
+                      <rect width={tagW} height="17" fill={color} rx="2" />
+                      <text
+                        x="4.5"
+                        y="12.2"
+                        fontSize="10.5"
+                        fontWeight="700"
+                        fill="#0d0f12"
+                      >
+                        {labelText}
+                      </text>
+                    </g>
+                  </g>
+                );
+              }
+
+              // --- POLYGON SHAPE ---
+              if (shape === "polygon" && pts.length >= 3) {
+                const polyStr = pts.map((pt) => `${pt[0]},${pt[1]}`).join(" ");
+                return (
+                  <g
+                    key={o.id}
+                    opacity={dimmed ? 0.18 : 1}
+                    onMouseEnter={() => p.onHover?.(o.id)}
+                    onMouseLeave={() => p.onHover?.("")}
+                  >
+                    <polygon
+                      pointerEvents="none"
+                      points={polyStr}
+                      fill="none"
+                      stroke="rgba(0,0,0,0.72)"
+                      strokeWidth={(active ? 3.8 : 2.8) * s}
+                    />
+                    <polygon
+                      data-id={o.id}
+                      points={polyStr}
+                      fill={color}
+                      fillOpacity={active ? 0.2 : 0.1}
+                      stroke={color}
+                      strokeWidth={(active ? 2.2 : 1.6) * s}
+                      strokeDasharray={
+                        o.decision === "pending" ? 5 * s : undefined
+                      }
+                    />
+                    <g
+                      pointerEvents="none"
+                      transform={`translate(${a},${tagY}) scale(${s})`}
+                    >
+                      <rect width={tagW} height="17" fill={color} rx="2" />
+                      <text
+                        x="4.5"
+                        y="12.2"
+                        fontSize="10.5"
+                        fontWeight="700"
+                        fill="#0d0f12"
+                      >
+                        {labelText}
+                      </text>
+                    </g>
+                    {active &&
+                      !p.readonly &&
+                      pts.map((pt, vIdx) => (
+                        <circle
+                          key={vIdx}
+                          data-id={o.id}
+                          data-kind="vtx"
+                          data-vidx={vIdx}
+                          cx={pt[0]}
+                          cy={pt[1]}
+                          r={4.5 * s}
+                          fill="#ffffff"
+                          stroke="#0d0f12"
+                          strokeWidth={1.4 * s}
+                          style={{ cursor: "grab" }}
+                        />
+                      ))}
+                  </g>
+                );
+              }
+
+              // --- BBOX & OBB SHAPES ---
+              const cx = (a + c) / 2;
+              const cy = (b + d) / 2;
+              const isObb = shape === "obb";
+              const rotTransform = isObb
+                ? `rotate(${angle} ${cx} ${cy})`
+                : undefined;
+
               return (
                 <g
                   key={o.id}
@@ -379,30 +749,78 @@ export function Viewer(p: Props) {
                       strokeDasharray={4 * s}
                     />
                   )}
-                  <rect
-                    pointerEvents="none"
-                    x={a}
-                    y={b}
-                    width={c - a}
-                    height={d - b}
-                    fill="none"
-                    stroke="rgba(0, 0, 0, 0.72)"
-                    strokeWidth={(active ? 3.8 : 2.8) * s}
-                  />
-                  <rect
-                    data-id={o.id}
-                    x={a}
-                    y={b}
-                    width={c - a}
-                    height={d - b}
-                    fill={color}
-                    fillOpacity={active ? 0.14 : 0.02}
-                    stroke={color}
-                    strokeWidth={(active ? 2.2 : 1.6) * s}
-                    strokeDasharray={
-                      o.decision === "pending" ? 5 * s : undefined
-                    }
-                  />
+                  <g transform={rotTransform}>
+                    <rect
+                      pointerEvents="none"
+                      x={a}
+                      y={b}
+                      width={c - a}
+                      height={d - b}
+                      fill="none"
+                      stroke="rgba(0, 0, 0, 0.72)"
+                      strokeWidth={(active ? 3.8 : 2.8) * s}
+                    />
+                    <rect
+                      data-id={o.id}
+                      x={a}
+                      y={b}
+                      width={c - a}
+                      height={d - b}
+                      fill={color}
+                      fillOpacity={active ? 0.14 : 0.02}
+                      stroke={color}
+                      strokeWidth={(active ? 2.2 : 1.6) * s}
+                      strokeDasharray={
+                        o.decision === "pending" ? 5 * s : undefined
+                      }
+                    />
+                    {active &&
+                      !p.readonly &&
+                      ["lt", "rt", "lb", "rb"].map((k) => (
+                        <rect
+                          key={k}
+                          data-id={o.id}
+                          data-kind={k}
+                          x={(k[0] === "l" ? a : c) - 4 * s}
+                          y={(k[1] === "t" ? b : d) - 4 * s}
+                          width={8 * s}
+                          height={8 * s}
+                          fill="#ffffff"
+                          stroke="#0d0f12"
+                          strokeWidth={1.3 * s}
+                          style={{
+                            cursor:
+                              k === "lt" || k === "rb"
+                                ? "nwse-resize"
+                                : "nesw-resize",
+                          }}
+                        />
+                      ))}
+                    {isObb && active && !p.readonly && (
+                      <>
+                        <line
+                          pointerEvents="none"
+                          x1={cx}
+                          y1={b}
+                          x2={cx}
+                          y2={b - 20 * s}
+                          stroke={color}
+                          strokeWidth={1.6 * s}
+                        />
+                        <circle
+                          data-id={o.id}
+                          data-kind="rotate"
+                          cx={cx}
+                          cy={b - 22 * s}
+                          r={5.5 * s}
+                          fill={color}
+                          stroke="#0d0f12"
+                          strokeWidth={1.4 * s}
+                          style={{ cursor: "grab" }}
+                        />
+                      </>
+                    )}
+                  </g>
                   <g
                     pointerEvents="none"
                     transform={`translate(${a},${tagY}) scale(${s})`}
@@ -418,52 +836,60 @@ export function Viewer(p: Props) {
                       {labelText}
                     </text>
                   </g>
-                  {active &&
-                    !p.readonly &&
-                    ["lt", "rt", "lb", "rb"].map((k) => (
-                      <rect
-                        key={k}
-                        data-id={o.id}
-                        data-kind={k}
-                        x={(k[0] === "l" ? a : c) - 4 * s}
-                        y={(k[1] === "t" ? b : d) - 4 * s}
-                        width={8 * s}
-                        height={8 * s}
-                        fill="#ffffff"
-                        stroke="#0d0f12"
-                        strokeWidth={1.3 * s}
-                        style={{
-                          cursor:
-                            k === "lt" || k === "rb"
-                              ? "nwse-resize"
-                              : "nesw-resize",
-                        }}
-                      />
-                    ))}
                 </g>
               );
             })}
+
+          {/* Live BBox / OBB drawing preview */}
           {preview && !drag.current?.id && (
             <g pointerEvents="none">
               <rect
-                x={preview[0]}
-                y={preview[1]}
-                width={preview[2] - preview[0]}
-                height={preview[3] - preview[1]}
+                x={preview.xy[0]}
+                y={preview.xy[1]}
+                width={preview.xy[2] - preview.xy[0]}
+                height={preview.xy[3] - preview.xy[1]}
                 fill="rgba(236, 133, 88, 0.14)"
                 stroke="rgba(0, 0, 0, 0.75)"
                 strokeWidth={2.4 * s}
               />
               <rect
-                x={preview[0]}
-                y={preview[1]}
-                width={preview[2] - preview[0]}
-                height={preview[3] - preview[1]}
+                x={preview.xy[0]}
+                y={preview.xy[1]}
+                width={preview.xy[2] - preview.xy[0]}
+                height={preview.xy[3] - preview.xy[1]}
                 fill="none"
                 stroke="#ffffff"
                 strokeWidth={1.2 * s}
                 strokeDasharray={4 * s}
               />
+            </g>
+          )}
+
+          {/* Live Polygon drawing preview */}
+          {polyDraft.length > 0 && (
+            <g pointerEvents="none">
+              <polyline
+                points={[...polyDraft, ...(cursorPt ? [cursorPt] : [])]
+                  .map((pt) => `${pt[0]},${pt[1]}`)
+                  .join(" ")}
+                fill="rgba(236, 133, 88, 0.14)"
+                stroke="#ffffff"
+                strokeWidth={2 * s}
+                strokeDasharray={4 * s}
+              />
+              {polyDraft.map((pt, idx) => (
+                <circle
+                  key={idx}
+                  cx={pt[0]}
+                  cy={pt[1]}
+                  r={(idx === 0 && polyDraft.length >= 3 ? 6 : 4) * s}
+                  fill={
+                    idx === 0 && polyDraft.length >= 3 ? "#22c55e" : "#ffffff"
+                  }
+                  stroke="#0d0f12"
+                  strokeWidth={1.5 * s}
+                />
+              ))}
             </g>
           )}
         </svg>

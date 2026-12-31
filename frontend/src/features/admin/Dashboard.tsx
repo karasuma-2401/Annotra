@@ -18,6 +18,8 @@ import {
   UploadDatasetModal,
 } from "../projects/ProjectHub";
 
+import { ExportImportModal } from "../projects/ExportImportModal";
+
 import { type ProjectSummary } from "../projects/types";
 
 import { Brand } from "../../shared/Brand";
@@ -32,6 +34,7 @@ import {
   UserPlus,
   FolderPlus,
   Upload,
+  Download,
   ChevronRight,
   Check,
   Copy,
@@ -120,6 +123,7 @@ export function Dashboard() {
   const [workflow, setWorkflow] = useState<string>("two_step");
   const [createProjOpen, setCreateProjOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [rows, R] = useState<Row[]>([]);
   const [members, U] = useState<Member[]>([]);
   const [selected, S] = useState<Record<string, number>>({});
@@ -487,6 +491,21 @@ export function Dashboard() {
             >
               <Upload size={14} aria-hidden="true" />
               <span>{lang === "en" ? "Upload" : "Tải dữ liệu"}</span>
+            </button>
+          )}
+          {activeProjectObj && (
+            <button
+              type="button"
+              className="desk-btn"
+              title={
+                lang === "en"
+                  ? "Export YOLO/COCO/VOC/CSV or import AI predictions"
+                  : "Xuất YOLO/COCO/VOC/CSV hoặc nạp gợi ý AI"
+              }
+              onClick={() => setExportOpen(true)}
+            >
+              <Download size={14} aria-hidden="true" />
+              <span>{lang === "en" ? "Export & AI" : "Xuất & AI"}</span>
             </button>
           )}
 
@@ -1324,6 +1343,15 @@ export function Dashboard() {
           void run(async () => {
             N(`Đã tải lên ${res.added} mẫu mới vào dự án.`);
           });
+        }}
+      />
+      <ExportImportModal
+        project={activeProjectObj}
+        sampleIds={rows.map((r) => r.id)}
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        onUpdated={() => {
+          void refresh().catch(() => {});
         }}
       />
       {transferRow &&

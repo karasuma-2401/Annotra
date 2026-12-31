@@ -1,4 +1,10 @@
-export type TaskType = "detection" | "classification" | "pair_detection";
+export type TaskType =
+  | "detection"
+  | "segmentation"
+  | "obb"
+  | "keypoint"
+  | "classification"
+  | "pair_detection";
 export type ImageLayout = "single" | "pair";
 export type WorkflowType = "single" | "two_step" | "consensus";
 export type AttributeType = "select" | "boolean" | "text";
@@ -20,6 +26,9 @@ export type AttributeDef = {
 export type ProjectSchema = {
   template:
     | "object_detection"
+    | "instance_segmentation"
+    | "oriented_detection"
+    | "keypoint_detection"
     | "image_classification"
     | "pair_change_detection"
     | "rescuepair_audit";
@@ -31,6 +40,7 @@ export type ProjectSchema = {
   sample_attributes: AttributeDef[];
   require_scan: boolean;
   require_step2_reason: boolean;
+  ml_webhook_url?: string;
 };
 
 export type ProjectTemplate = {

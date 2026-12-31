@@ -14,6 +14,9 @@ import {
   CheckCircle2,
   FileArchive,
   Box as BoxIcon,
+  Pentagon,
+  RotateCw,
+  Crosshair,
   Tag,
   Columns2,
   ShieldCheck,
@@ -42,6 +45,12 @@ const PALETTE = [
 ];
 
 function templateIcon(id: ProjectTemplate["id"]) {
+  if (id === "instance_segmentation")
+    return <Pentagon size={18} aria-hidden="true" />;
+  if (id === "oriented_detection")
+    return <RotateCw size={18} aria-hidden="true" />;
+  if (id === "keypoint_detection")
+    return <Crosshair size={18} aria-hidden="true" />;
   if (id === "image_classification")
     return <Tag size={18} aria-hidden="true" />;
   if (id === "pair_change_detection")

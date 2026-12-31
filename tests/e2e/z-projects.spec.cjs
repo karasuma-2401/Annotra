@@ -18,10 +18,7 @@ test("multi-project wizard, web image upload, 1-step assignment, and classificat
   page,
 }) => {
   test.setTimeout(75000);
-  await setup(page);
-  await page.getByText("Đăng xuất", { exact: true }).click();
-  await page.locator(".gateway input").first().waitFor();
-  await login(page, "admin");
+  await setup(page, "admin");
   await page.locator(".person").first().waitFor();
 
   // Open Create Project Wizard
@@ -56,21 +53,21 @@ test("multi-project wizard, web image upload, 1-step assignment, and classificat
   // Single-step assignment: Người 2 dropdown must not be shown
   await page.getByLabel("Chọn tất cả").check();
   await expect(page.getByLabel("Người 2", { exact: true })).toHaveCount(0);
-  await page.getByLabel("Người 1", { exact: true }).selectOption("alice");
+  await page.getByLabel("Người 1", { exact: true }).selectOption("thao");
   await page.getByText("Giao việc", { exact: true }).click();
   await expect(page.getByRole("status").first()).toContainText(
-    "Đã giao 1 mẫu cho alice",
+    "Đã giao 1 mẫu cho thao",
   );
 
-  // Capture project ID before switching to alice
+  // Capture project ID before switching to thao
   const projects = await (await page.request.get("/api/projects")).json();
   const created = projects.find((p) => p.name === "Weather Check");
   expect(created).toBeTruthy();
 
-  // Log in as alice, switch to Weather Check project, classify with hotkey 1, submit!
+  // Log in as thao, switch to Weather Check project, classify with hotkey 1, submit!
   await page.getByText("Đăng xuất", { exact: true }).click();
   await page.locator(".gateway input").first().waitFor();
-  await login(page, "alice");
+  await login(page, "thao");
   await page.locator(".proj-switcher-select").selectOption(created.id);
   await expect(page.locator(".task-id")).toHaveText("cloudy_01");
   await expect(page.locator(".clf-panel")).toBeVisible();

@@ -2,12 +2,27 @@
 
 from __future__ import annotations
 
+import base64
+import ipaddress
+import socket
 from typing import Any
+from urllib.parse import urlparse
 
-from fastapi import File, HTTPException, UploadFile
+import httpx
+import sqlalchemy as sa
+from fastapi import Body, File, HTTPException, Query, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from backend.domain.schema import TEMPLATES
+from backend.domain.formats import (
+    export_coco,
+    export_csv,
+    export_voc_zip,
+    export_yolo_zip,
+    parse_predictions_payload,
+)
+from backend.domain.schema import TEMPLATES, schema_class_names
+from backend.services.projects import samples_table
 from backend.services.workflow import current
 
 
@@ -100,3 +115,190 @@ def register_projects(app, db, projects, auth, manager, jobs, events, audit, log
                 {"name": f"{result['added']} mẫu", "added": result["added"]},
             )
         return result
+
+    @app.get("/api/projects/{project_id}/export")
+    def export_project_format(
+        project_id: str,
+        format: str = Query(default="coco"),
+        _=manager,
+    ):
+        fmt = format.lower().strip()
+        if fmt not in ("yolo", "coco", "voc", "csv"):
+            raise HTTPException(422, "Định dạng xuất hỗ trợ: yolo, coco, voc, csv.")
+        with db.connect() as conn:
+            pid, pmeta, pitems = projects.resolve(conn, project_id)
+            e, j = events.c, jobs.c
+            assigned = {
+                r.key: r
+                for r in conn.execute(sa.select(jobs).where(j.project == pid))
+            }
+            finals = {
+                (r.key, r.actor): r.data
+                for r in conn.execute(
+                    sa.select(e.key, e.actor, e.data).where(
+                        e.project == pid, e.final, current(events)
+                    )
+                )
+            }
+        # Prefer Step 2 (reviewed) if present, otherwise Step 1
+        drafts_by_key: dict[str, dict[str, Any]] = {}
+        for key, job in assigned.items():
+            if job.b and (key, job.b) in finals:
+                drafts_by_key[key] = finals[(key, job.b)]
+            elif job.a and (key, job.a) in finals:
+                drafts_by_key[key] = finals[(key, job.a)]
+
+        schema = pmeta["schema"]
+        class_names = schema_class_names(schema)
+        safe_slug = "".join(
+            ch if ch.isalnum() or ch in ("-", "_") else "_"
+            for ch in pmeta.get("name", pid)
+        )[:40] or "annotra"
+
+        if fmt == "coco":
+            data = export_coco(pmeta["name"], pitems, drafts_by_key, class_names, schema)
+            return Response(
+                data,
+                media_type="application/json",
+                headers={
+                    "Content-Disposition": f'attachment; filename="{safe_slug}-coco.json"'
+                },
+            )
+        if fmt == "yolo":
+            data = export_yolo_zip(pmeta["name"], pitems, drafts_by_key, class_names, schema)
+            return Response(
+                data,
+                media_type="application/zip",
+                headers={
+                    "Content-Disposition": f'attachment; filename="{safe_slug}-yolo.zip"'
+                },
+            )
+        if fmt == "voc":
+            data = export_voc_zip(pmeta["name"], pitems, drafts_by_key, class_names, schema)
+            return Response(
+                data,
+                media_type="application/zip",
+                headers={
+                    "Content-Disposition": f'attachment; filename="{safe_slug}-voc.zip"'
+                },
+            )
+        data = export_csv(pitems, drafts_by_key, class_names, schema)
+        return Response(
+            data,
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{safe_slug}.csv"'
+            },
+        )
+
+    @app.post("/api/projects/{project_id}/predictions")
+    def import_predictions(project_id: str, body: Any = Body(...), _=manager):
+        with db.begin() as conn:
+            pid, pmeta, pitems = projects.resolve(conn, project_id)
+            if pmeta.get("is_legacy"):
+                raise HTTPException(
+                    409,
+                    "Dự án manifest mặc định chỉ đọc; hãy dùng dự án mới để nạp gợi ý AI trên web.",
+                )
+            valid_classes = set(schema_class_names(pmeta["schema"]))
+            try:
+                grouped = parse_predictions_payload(body, pitems, valid_classes)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from None
+            s = samples_table.c
+            updated = 0
+            total_boxes = 0
+            for key, props in grouped.items():
+                sample = dict(pitems[key])
+                sample["proposals"] = props
+                sample["mode"] = "assisted"
+                sample["method"] = (
+                    "pair" if pmeta["schema"].get("image_layout") == "pair" else "after_only"
+                )
+                sample["run"] = "web-imported-ai"
+                conn.execute(
+                    samples_table.update()
+                    .where(s.project == pid, s.key == key)
+                    .values(data=sample)
+                )
+                updated += 1
+                total_boxes += len(props)
+            log_project(
+                conn,
+                pid,
+                "ai_import",
+                {"name": f"{updated} mẫu ({total_boxes} khung)"},
+            )
+        return {"updated_samples": updated, "total_boxes": total_boxes}
+
+    def _validate_webhook_url(url: str) -> str:
+        parsed = urlparse(url.strip())
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise HTTPException(422, "Webhook URL phải bắt đầu bằng http:// hoặc https://")
+        host = parsed.hostname
+        try:
+            infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
+            for _, _, _, _, sockaddr in infos:
+                ip = ipaddress.ip_address(sockaddr[0])
+                if ip.is_link_local or ip.is_multicast:
+                    raise HTTPException(422, "Địa chỉ Webhook không được phép")
+        except socket.gaierror:
+            raise HTTPException(422, "Không phân giải được tên miền Webhook") from None
+        return url.strip()
+
+    @app.post("/api/projects/{project_id}/predict/{key}")
+    def run_ml_webhook(project_id: str, key: str, _=manager):
+        with db.connect() as conn:
+            pid, pmeta, pitems = projects.resolve(conn, project_id)
+            if pmeta.get("is_legacy"):
+                raise HTTPException(409, "Dự án mặc định không hỗ trợ ghi đè gợi ý qua Webhook.")
+            if key not in pitems:
+                raise HTTPException(404, "Không tìm thấy mẫu")
+            url = (pmeta["schema"].get("ml_webhook_url") or "").strip()
+            if not url:
+                raise HTTPException(422, "Dự án chưa cấu hình ML Webhook URL.")
+            safe_url = _validate_webhook_url(url)
+            sample = pitems[key]
+            encoded_images = {
+                side: base64.b64encode(projects.store.image(info["sha256"])).decode("ascii")
+                for side, info in sample["images"].items()
+            }
+            req_body = {
+                "project_id": pid,
+                "sample_id": key,
+                "task_type": pmeta["schema"].get("task_type", "detection"),
+                "classes": schema_class_names(pmeta["schema"]),
+                "images_base64": encoded_images,
+            }
+        try:
+            resp = httpx.post(safe_url, json=req_body, timeout=20.0)
+            resp.raise_for_status()
+            raw_preds = resp.json()
+        except Exception as exc:
+            raise HTTPException(502, f"Lỗi gọi ML Webhook: {exc}") from None
+
+        with db.begin() as conn:
+            pid, pmeta, pitems = projects.resolve(conn, project_id)
+            valid_classes = set(schema_class_names(pmeta["schema"]))
+            preds_list = (
+                raw_preds
+                if isinstance(raw_preds, list)
+                else raw_preds.get("predictions", [])
+            )
+            tagged = [dict(r, sample_id=key) for r in preds_list if isinstance(r, dict)]
+            grouped = parse_predictions_payload(tagged, pitems, valid_classes)
+            props = grouped.get(key, [])
+            sample = dict(pitems[key])
+            sample["proposals"] = props
+            sample["mode"] = "assisted"
+            sample["method"] = (
+                "pair" if pmeta["schema"].get("image_layout") == "pair" else "after_only"
+            )
+            sample["run"] = "ml-webhook"
+            s = samples_table.c
+            conn.execute(
+                samples_table.update()
+                .where(s.project == pid, s.key == key)
+                .values(data=sample)
+            )
+        return {"sample_id": key, "boxes": len(props), "proposals": props}

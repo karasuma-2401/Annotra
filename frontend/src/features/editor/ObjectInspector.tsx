@@ -13,6 +13,8 @@ type ObjectInspectorProps = {
   hoveredId: string;
   activeClass: string;
   hiddenClasses: Set<string>;
+  minConfidence?: number;
+  onMinConfidenceChange?: (v: number) => void;
   frozen: boolean;
   onSelect: (id: string, side: string) => void;
   onHover: (id: string) => void;
@@ -31,6 +33,8 @@ export function ObjectInspector({
   hoveredId,
   activeClass,
   hiddenClasses,
+  minConfidence = 0,
+  onMinConfidenceChange,
   frozen,
   onSelect,
   onHover,
@@ -41,8 +45,9 @@ export function ObjectInspector({
   onRemove,
   onPatch,
 }: ObjectInspectorProps) {
-  const { t } = useLocale();
+  const { t, lang } = useLocale();
   const o = draft.boxes.find((b) => b.id === selectedId);
+  const hasConfidence = draft.boxes.some((b) => b.confidence != null);
   const isLegacy = task.is_legacy !== false;
   const classColorMap = new Map<string, string>(
     (task.schema?.classes ?? []).map((c) => [c.name, c.color]),
@@ -132,6 +137,27 @@ export function ObjectInspector({
         })}
       </div>
 
+      {hasConfidence && onMinConfidenceChange && (
+        <div className="insp-conf-filter">
+          <label>
+            <span>
+              {lang === "en" ? "AI Confidence" : "Ngưỡng tin cậy AI"} ≥{" "}
+              <strong>{Math.round(minConfidence * 100)}%</strong>
+            </span>
+            <input
+              type="range"
+              min={0}
+              max={95}
+              step={5}
+              value={Math.round(minConfidence * 100)}
+              onChange={(e) =>
+                onMinConfidenceChange(Number(e.target.value) / 100)
+              }
+            />
+          </label>
+        </div>
+      )}
+
       <div className="objects">
         {draft.boxes.map((b, i) => {
           const sidePrefix =
@@ -184,6 +210,20 @@ export function ObjectInspector({
                 {sideIndex}
               </strong>
               <span className="object-cls">{b.cls}</span>
+              {b.shape && b.shape !== "bbox" && (
+                <span className="object-shape-tag">
+                  {b.shape === "polygon"
+                    ? "POLY"
+                    : b.shape === "obb"
+                      ? "OBB"
+                      : "KP"}
+                </span>
+              )}
+              {b.confidence != null && (
+                <span className="object-conf-tag">
+                  {Math.round(b.confidence * 100)}%
+                </span>
+              )}
               {missingAttrs && (
                 <span className="object-incomplete-dot" aria-hidden="true" />
               )}
@@ -235,6 +275,29 @@ export function ObjectInspector({
                     o.cls,
                     task.classes,
                     (v) => v && onPatch({ cls: v }),
+                  )}
+
+                  {o.shape === "obb" && (
+                    <label className="field">
+                      <span>
+                        {lang === "en" ? "Rotation (°)" : "Góc xoay (°)"}
+                      </span>
+                      <input
+                        type="number"
+                        min={-180}
+                        max={180}
+                        step={1}
+                        value={Math.round(o.angle ?? 0)}
+                        onChange={(e) => {
+                          const deg = Number(e.target.value);
+                          if (!Number.isNaN(deg)) {
+                            onPatch({
+                              angle: Math.max(-180, Math.min(180, deg)),
+                            });
+                          }
+                        }}
+                      />
+                    </label>
                   )}
 
                   {isLegacy ? (
@@ -378,8 +441,11 @@ export function ObjectInspector({
                       />
                       <span>{t("advancedCoords")}</span>
                       <span className="coords-summary-val">
-                        {Math.round(o.xy[2] - o.xy[0])}×
-                        {Math.round(o.xy[3] - o.xy[1])}
+                        {o.shape === "polygon" && o.points
+                          ? `${o.points.length} pts`
+                          : o.shape === "obb"
+                            ? `${Math.round(o.xy[2] - o.xy[0])}×${Math.round(o.xy[3] - o.xy[1])} · ${Math.round(o.angle ?? 0)}°`
+                            : `${Math.round(o.xy[2] - o.xy[0])}×${Math.round(o.xy[3] - o.xy[1])}`}
                       </span>
                     </summary>
                     <div className="coords" key={o.id + o.xy.join()}>

@@ -23,9 +23,9 @@ async function activateByLink(page, link, expectedName) {
   await page.locator("form .rt-Button").click();
   await page.locator("header").waitFor({ timeout: 6000 });
 }
-async function setup(page) {
+async function setup(page, asUser = "alice") {
   if (seeded) {
-    await login(page, "alice");
+    await login(page, asUser);
     return;
   }
   await page.goto("/");
@@ -105,8 +105,9 @@ async function setup(page) {
     }
   }
   seeded = true;
+  if (asUser === "admin") return;
   await page.getByText("Đăng xuất").click();
   await page.locator(".gateway input").first().waitFor();
-  await login(page, "alice");
+  await login(page, asUser);
 }
 module.exports = { login, activateByLink, setup };

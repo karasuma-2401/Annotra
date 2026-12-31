@@ -2,7 +2,17 @@ import React, { useState, useRef, useEffect, useMemo } from "react";
 
 import { type Task, type Draft, type SaveIssue } from "./types";
 
-import { base, type Box, orderSides, Viewer, colors } from "./Viewer";
+import {
+  base,
+  type Box,
+  type ShapeEditPayload,
+  type ShapeType,
+  orderSides,
+  Viewer,
+  colors,
+} from "./Viewer";
+
+import { PairCompareView, type PairViewMode } from "./PairCompareView";
 
 import { identity, request } from "../../shared/session";
 
@@ -36,6 +46,12 @@ import {
   PanelLeft,
   MousePointer2,
   SquareDashed,
+  Pentagon,
+  RotateCw,
+  Crosshair,
+  Columns2,
+  SlidersHorizontal,
+  Zap,
   Hand,
   Undo2,
   Redo2,
@@ -108,6 +124,9 @@ export function Editor(p: Props) {
   const [sel, S] = useState("");
   const [hoveredId, setHoveredId] = useState("");
   const [mode, modeSet] = useState("select");
+  const [drawShape, setDrawShape] = useState<ShapeType>("bbox");
+  const [pairView, setPairView] = useState<PairViewMode>("side");
+  const [minConfidence, setMinConfidence] = useState(0);
   const [spacePan, setSpacePan] = useState(false);
   const [cls, C] = useState("");
   const [grid, G] = useState(false);
@@ -247,6 +266,18 @@ export function Editor(p: Props) {
       latest.current = data;
       setHasDirty(dirty.current);
       C(task.classes[0] || "");
+      const tt = task.schema?.task_type;
+      setDrawShape(
+        tt === "segmentation"
+          ? "polygon"
+          : tt === "obb"
+            ? "obb"
+            : tt === "keypoint"
+              ? "keypoint"
+              : "bbox",
+      );
+      setPairView("side");
+      setMinConfidence(0);
       S(data.boxes.find((o) => o.decision !== "rejected")?.id || "");
       lock(task.final);
       duration.current = data.seconds;
@@ -644,7 +675,10 @@ export function Editor(p: Props) {
     const updated = { ...target, ...values };
     if (
       !("decision" in values) &&
-      ("cls" in values || "xy" in values) &&
+      ("cls" in values ||
+        "xy" in values ||
+        "points" in values ||
+        "angle" in values) &&
       target.source !== null
     ) {
       updated.decision = "modified";
@@ -711,7 +745,7 @@ export function Editor(p: Props) {
     setInspTab("objects");
   }
 
-  function edit(side: string, id: string, xy: number[]) {
+  function editShape(side: string, id: string, payload: ShapeEditPayload) {
     if (!d || !t) return;
     if (id) {
       const b = d.boxes.find((box) => box.id === id);
@@ -722,7 +756,10 @@ export function Editor(p: Props) {
             v === b
               ? {
                   ...b,
-                  xy,
+                  xy: payload.xy,
+                  shape: payload.shape,
+                  points: payload.points ?? b.points,
+                  angle: payload.angle ?? b.angle,
                   decision: b.source === null ? "manual" : "modified",
                 }
               : v,
@@ -735,7 +772,10 @@ export function Editor(p: Props) {
     const newBox: Box = {
       side,
       id: key,
-      xy,
+      xy: payload.xy,
+      shape: payload.shape,
+      points: payload.points,
+      angle: payload.angle ?? 0,
       cls,
       source: null,
       decision: "manual",
@@ -750,6 +790,10 @@ export function Editor(p: Props) {
     modeSet("select");
     H(true);
     setInspTab("objects");
+  }
+
+  function edit(side: string, id: string, xy: number[]) {
+    editShape(side, id, { xy, shape: drawShape });
   }
 
   function toggleClassificationLabel(label: string) {
@@ -1197,6 +1241,35 @@ export function Editor(p: Props) {
                 <span className="zoom-readout">{zoomPercent}%</span>
               </Tooltip>
             </div>
+
+            {paired && (
+              <div
+                className="pair-view-switcher"
+                role="group"
+                aria-label="Chế độ xem cặp ảnh"
+              >
+                {(
+                  [
+                    ["side", <Columns2 size={13} />, "Song song"],
+                    ["slider", <SlidersHorizontal size={13} />, "Thanh trượt"],
+                    ["flicker", <Zap size={13} />, "Chớp"],
+                  ] as const
+                ).map(([vMode, icon, label]) => (
+                  <button
+                    key={vMode}
+                    type="button"
+                    className={
+                      "pair-view-btn" + (pairView === vMode ? " is-active" : "")
+                    }
+                    aria-pressed={pairView === vMode}
+                    onClick={() => setPairView(vMode)}
+                  >
+                    {icon}
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="editor-right-controls">
@@ -1472,7 +1545,19 @@ export function Editor(p: Props) {
                         }
                         shortcut={["V", "B", "Space"][i]}
                         icon={
-                          [<MousePointer2 />, <SquareDashed />, <Hand />][i]
+                          [
+                            <MousePointer2 />,
+                            drawShape === "polygon" ? (
+                              <Pentagon />
+                            ) : drawShape === "obb" ? (
+                              <RotateCw />
+                            ) : drawShape === "keypoint" ? (
+                              <Crosshair />
+                            ) : (
+                              <SquareDashed />
+                            ),
+                            <Hand />,
+                          ][i]
                         }
                         active={mode === m}
                         click={() => {
@@ -1485,6 +1570,39 @@ export function Editor(p: Props) {
                       />
                     ))}
                   </div>
+
+                  {!isLegacy && (
+                    <>
+                      <span className="rail-sep" aria-hidden="true" />
+                      <div
+                        className="rail-group"
+                        role="group"
+                        aria-label="Hình học gán nhãn"
+                      >
+                        {(
+                          [
+                            ["bbox", <SquareDashed />, "Hộp (BBox)"],
+                            ["polygon", <Pentagon />, "Đa giác (Polygon)"],
+                            ["obb", <RotateCw />, "Hộp xoay (OBB)"],
+                            ["keypoint", <Crosshair />, "Điểm (Keypoint)"],
+                          ] as const
+                        ).map(([sh, icon, label]) => (
+                          <Tool
+                            key={sh}
+                            icon={icon}
+                            label={label}
+                            active={drawShape === sh}
+                            click={() => {
+                              setDrawShape(sh);
+                              modeSet("draw");
+                              H(true);
+                              S("");
+                            }}
+                          />
+                        ))}
+                      </div>
+                    </>
+                  )}
 
                   <span className="rail-sep" aria-hidden="true" />
                 </>
@@ -1596,6 +1714,19 @@ export function Editor(p: Props) {
                   {tr("resumeWork")}
                 </Button>
               </div>
+            ) : paired && pairView !== "side" ? (
+              <PairCompareView
+                mode={pairView}
+                beforeUrl={urls.before || ""}
+                afterUrl={urls.after || ""}
+                size={t.sizes.after || t.sizes.before}
+                boxes={d.boxes}
+                classes={t.classes}
+                classColors={classColors}
+                show={show}
+                hiddenClasses={hiddenClasses}
+                minConfidence={minConfidence}
+              />
             ) : (
               sides
                 .filter((side) => !focus || focus === side)
@@ -1616,6 +1747,8 @@ export function Editor(p: Props) {
                     hovered={hoveredId}
                     focusDim={focusDim}
                     hiddenClasses={hiddenClasses}
+                    minConfidence={minConfidence}
+                    drawShape={drawShape}
                     showDiff={showDiff && t.step === "reviewed"}
                     diffById={step1Diff.byId}
                     removedBoxes={step1Diff.removed.filter(
@@ -1638,6 +1771,7 @@ export function Editor(p: Props) {
                     }}
                     onHover={setHoveredId}
                     edit={(id, xy) => edit(side, id, xy)}
+                    onEditShape={(id, payload) => editShape(side, id, payload)}
                     onQuickAccept={(box) => acceptBox(box)}
                     onQuickRemove={(box) => removeBox(box)}
                     onQuickClass={(box, nextCls) =>
@@ -1902,6 +2036,8 @@ export function Editor(p: Props) {
                 hoveredId={hoveredId}
                 activeClass={cls}
                 hiddenClasses={hiddenClasses}
+                minConfidence={minConfidence}
+                onMinConfidenceChange={setMinConfidence}
                 frozen={frozen}
                 onSelect={(id, side) => {
                   S(id);
@@ -1920,7 +2056,13 @@ export function Editor(p: Props) {
                   if (o) acceptBox(o);
                 }}
                 onDuplicate={() => {
-                  if (o) edit(o.side, "", o.xy);
+                  if (o)
+                    editShape(o.side, "", {
+                      xy: o.xy,
+                      shape: o.shape || "bbox",
+                      points: o.points,
+                      angle: o.angle,
+                    });
                 }}
                 onRemove={remove}
                 onPatch={patch}

@@ -24,7 +24,14 @@ DEFAULT_COLORS = [
     "#a3e635",
 ]
 
-TaskType = Literal["detection", "classification", "pair_detection"]
+TaskType = Literal[
+    "detection",
+    "classification",
+    "pair_detection",
+    "segmentation",
+    "obb",
+    "keypoint",
+]
 ImageLayout = Literal["single", "pair"]
 WorkflowType = Literal["single", "two_step", "consensus"]
 AttributeType = Literal["select", "boolean", "text"]
@@ -52,6 +59,9 @@ class ProjectSchema(BaseModel):
         "object_detection",
         "image_classification",
         "pair_change_detection",
+        "instance_segmentation",
+        "oriented_detection",
+        "keypoint_detection",
         "rescuepair_audit",
     ] = "object_detection"
     task_type: TaskType = "detection"
@@ -62,6 +72,7 @@ class ProjectSchema(BaseModel):
     sample_attributes: list[AttributeDef] = Field(default_factory=list, max_length=20)
     require_scan: bool = False
     require_step2_reason: bool = False
+    ml_webhook_url: str = Field(default="", max_length=512)
 
 
 TEMPLATES: dict[str, dict[str, Any]] = {
@@ -150,6 +161,78 @@ TEMPLATES: dict[str, dict[str, Any]] = {
             ],
             "require_scan": False,
             "require_step2_reason": False,
+        },
+    },
+    "instance_segmentation": {
+        "id": "instance_segmentation",
+        "name_vi": "Phân đoạn đa giác (Polygon Segmentation)",
+        "name_en": "Instance Segmentation (Polygon)",
+        "description_vi": "Vẽ đa giác (Polygon) bám sát biên đối tượng cho bài toán phân đoạn ảnh.",
+        "description_en": "Trace precise polygons around objects for instance segmentation.",
+        "default_workflow": "single",
+        "schema": {
+            "template": "instance_segmentation",
+            "task_type": "segmentation",
+            "image_layout": "single",
+            "multi_label": False,
+            "classes": [
+                {"name": "object", "color": "#2ec4b6"},
+                {"name": "region", "color": "#a78bfa"},
+                {"name": "defect", "color": "#f46873"},
+            ],
+            "object_attributes": [],
+            "sample_attributes": [],
+            "require_scan": False,
+            "require_step2_reason": False,
+            "ml_webhook_url": "",
+        },
+    },
+    "oriented_detection": {
+        "id": "oriented_detection",
+        "name_vi": "Khung xoay (Oriented Bounding Box / OBB)",
+        "name_en": "Oriented Bounding Box (OBB)",
+        "description_vi": "Vẽ hộp chữ nhật có góc xoay — lý tưởng cho ảnh UAV, vệ tinh, phương tiện và tài liệu.",
+        "description_en": "Draw rotated bounding boxes — ideal for aerial/UAV, satellite, and document datasets.",
+        "default_workflow": "single",
+        "schema": {
+            "template": "oriented_detection",
+            "task_type": "obb",
+            "image_layout": "single",
+            "multi_label": False,
+            "classes": [
+                {"name": "vehicle", "color": "#4ea8de"},
+                {"name": "ship", "color": "#2ec4b6"},
+                {"name": "aircraft", "color": "#f0b429"},
+            ],
+            "object_attributes": [],
+            "sample_attributes": [],
+            "require_scan": False,
+            "require_step2_reason": False,
+            "ml_webhook_url": "",
+        },
+    },
+    "keypoint_detection": {
+        "id": "keypoint_detection",
+        "name_vi": "Điểm mốc (Keypoints / Landmarks)",
+        "name_en": "Keypoints & Landmarks",
+        "description_vi": "Chấm điểm mốc chính xác cho pose, đếm đối tượng hoặc điểm đặc trưng y tế.",
+        "description_en": "Place precise point landmarks for pose estimation, counting, or medical markers.",
+        "default_workflow": "single",
+        "schema": {
+            "template": "keypoint_detection",
+            "task_type": "keypoint",
+            "image_layout": "single",
+            "multi_label": False,
+            "classes": [
+                {"name": "landmark_a", "color": "#f0b429"},
+                {"name": "landmark_b", "color": "#2ec4b6"},
+                {"name": "center", "color": "#f46873"},
+            ],
+            "object_attributes": [],
+            "sample_attributes": [],
+            "require_scan": False,
+            "require_step2_reason": False,
+            "ml_webhook_url": "",
         },
     },
     "rescuepair_audit": {
@@ -251,11 +334,24 @@ def check_dynamic(d, item: dict[str, Any], schema: dict[str, Any], review: bool,
             require(b.id.startswith(b.side + "-") and b.id not in seen, "ID không hợp lệ")
             seen.add(b.id)
             require(
-                b.cls in valid_classes
-                and b.side in item["images"]
-                and geometry(b.model_dump(), item),
-                "Lớp hoặc tọa độ không hợp lệ",
+                b.cls in valid_classes and b.side in item["images"],
+                "Lớp hoặc ảnh không hợp lệ",
             )
+            w, h = item["images"][b.side]["size"]
+            if b.shape == "polygon":
+                require(len(b.points) >= 3, "Đa giác cần tối thiểu 3 đỉnh")
+                require(
+                    all(0 <= px <= w and 0 <= py <= h for px, py in b.points),
+                    "Đỉnh đa giác vượt ngoài kích thước ảnh",
+                )
+            elif b.shape == "keypoint":
+                pts = b.points or [((b.xy[0] + b.xy[2]) / 2, (b.xy[1] + b.xy[3]) / 2)]
+                require(
+                    len(pts) >= 1 and all(0 <= px <= w and 0 <= py <= h for px, py in pts),
+                    "Điểm mốc vượt ngoài kích thước ảnh",
+                )
+            else:
+                require(geometry(b.model_dump(), item), "Tọa độ khung không hợp lệ")
             if b.source is None:
                 require(b.decision == "manual", "Sai nguồn")
             else:
@@ -337,13 +433,20 @@ def render_dynamic(
     for b in d.boxes:
         if b.decision == "rejected":
             continue
-        obj = {
+        obj: dict[str, Any] = {
             "object_id": b.id,
             "class_name": b.cls,
+            "shape": b.shape,
             "bbox_xyxy": list(b.xy),
             "attributes": dict(b.attrs),
             "notes": b.notes,
         }
+        if b.shape in ("polygon", "keypoint") and b.points:
+            obj["points"] = [list(pt) for pt in b.points]
+        if b.shape == "obb":
+            obj["angle"] = b.angle
+        if b.confidence is not None:
+            obj["confidence"] = b.confidence
         if is_pair:
             out[b.side + "_objects"].append(obj)
         else:

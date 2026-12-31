@@ -224,6 +224,10 @@ def task(key: str, req: Request, u=actor_dependency):
                         "cls": p["cls"],
                         "xy": p["xy"],
                         "side": p["side"],
+                        "shape": p.get("shape", "bbox"),
+                        "points": p.get("points", []),
+                        "angle": p.get("angle", 0.0),
+                        "confidence": p.get("confidence"),
                         "source": i,
                         "decision": "pending",
                     }

@@ -100,6 +100,10 @@ class Box(Strict):
     side: Literal["before", "after", "real"]
     cls: str
     xy: tuple[float, float, float, float]
+    shape: Literal["bbox", "polygon", "obb", "keypoint"] = "bbox"
+    points: list[tuple[float, float]] = Field(default_factory=list, max_length=512)
+    angle: float = Field(default=0.0, ge=-180.0, le=180.0)
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     source: int | None = None
     decision: Literal["pending", "accepted", "modified", "rejected", "manual"]
     new: Literal["", "true", "false", "ambiguous"] = ""
