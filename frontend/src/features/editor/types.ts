@@ -27,6 +27,7 @@ export type Task = {
   sizes: Record<string, number[]>;
   classes: string[];
   data: Draft;
+  baseline_boxes?: Box[] | null;
   instruction?: string | null;
   notice?: string;
 };

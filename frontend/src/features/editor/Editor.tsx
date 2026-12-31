@@ -1,10 +1,12 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useMemo } from "react";
 
 import { type Task, type Draft, type SaveIssue } from "./types";
 
 import { base, type Box, orderSides, Viewer, colors } from "./Viewer";
 
 import { identity, request } from "../../shared/session";
+
+import { useLocale } from "../../shared/i18n";
 
 import { api, ApiError } from "./api";
 
@@ -15,6 +17,12 @@ import {
   prefetchTaskImages,
   unpinTaskImages,
 } from "./imageCache";
+
+import { computeStep1Diff } from "./reviewDiff";
+
+import { ObjectInspector } from "./ObjectInspector";
+
+import { SampleSummary } from "./SampleSummary";
 
 import { get, del, set } from "idb-keyval";
 
@@ -31,9 +39,11 @@ import {
   Redo2,
   Grid3X3,
   Eye,
+  Focus,
   Link2,
   RotateCcw,
   History,
+  GitCompare,
   Play,
   Pause,
   HelpCircle,
@@ -47,8 +57,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ArrowRight,
-  Copy,
-  Trash2,
+  CornerUpLeft,
 } from "lucide-react";
 
 import { Tool } from "../../shared/Tool";
@@ -80,6 +89,7 @@ type Props = {
 };
 
 export function Editor(p: Props) {
+  const { t: tr } = useLocale();
   const [t, T] = useState<Task>();
   const [d, D] = useState<Draft>();
   const [urls, U] = useState<Record<string, string>>(() => {
@@ -94,10 +104,18 @@ export function Editor(p: Props) {
   const [locked, lock] = useState(false);
   const [busy, B] = useState(false);
   const [sel, S] = useState("");
+  const [hoveredId, setHoveredId] = useState("");
   const [mode, modeSet] = useState("select");
+  const [spacePan, setSpacePan] = useState(false);
   const [cls, C] = useState("");
   const [grid, G] = useState(false);
   const [show, H] = useState(true);
+  const [focusDim, setFocusDim] = useState(false);
+  const [hiddenClasses, setHiddenClasses] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [showDiff, setShowDiff] = useState(false);
+  const [inspTab, setInspTab] = useState<"objects" | "summary">("objects");
   const [sync, Y] = useState(true);
   const [focus, Z] = useState("");
   const [cam, V] = useState<Record<string, typeof base>>({});
@@ -567,6 +585,23 @@ export function Editor(p: Props) {
       saveIssueRef.current?.kind === "conflict"
     )
       return;
+    if (t && d) {
+      const hasPending = d.boxes.some((b) => b.decision === "pending");
+      const activeList = d.boxes.filter((b) => b.decision !== "rejected");
+      const boxesReady = activeList.every(
+        (b) =>
+          !!b.cls && !!b.valid && !!b.occ && (b.side !== "after" || !!b.new),
+      );
+      const isReal = !!t.sizes.real;
+      const summaryMissing =
+        !d.scanned ||
+        (isReal ? !d.view : !d.revealed || !d.status) ||
+        (t.step === "reviewed" && !d.reason.trim());
+      if (!hasPending && boxesReady && summaryMissing) {
+        if (!p.right) p.inspector();
+        setInspTab("summary");
+      }
+    }
     B(true);
     try {
       if ((await save()) && (await save(true))) {
@@ -582,16 +617,76 @@ export function Editor(p: Props) {
 
   const o = d?.boxes.find((b) => b.id === sel);
 
-  function patch(values: Partial<Box>) {
-    if (!d || !o) return;
-    const updated = { ...o, ...values };
-    if (("cls" in values || "xy" in values) && o.source !== null) {
+  function patchBox(target: Box, values: Partial<Box>) {
+    if (!d) return;
+    const updated = { ...target, ...values };
+    if (
+      !("decision" in values) &&
+      ("cls" in values || "xy" in values) &&
+      target.source !== null
+    ) {
       updated.decision = "modified";
     }
-    if (updated.new !== "false" || (values.cls && values.cls !== o.cls)) {
+    if (updated.new !== "false" || (values.cls && values.cls !== target.cls)) {
       updated.match = "";
     }
-    change({ ...d, boxes: d.boxes.map((b) => (b === o ? updated : b)) });
+    change({ ...d, boxes: d.boxes.map((b) => (b === target ? updated : b)) });
+  }
+
+  function patch(values: Partial<Box>) {
+    if (o) patchBox(o, values);
+  }
+
+  function acceptBox(target: Box) {
+    if (!t || target.source === null) return;
+    const prop = t.proposals[target.source];
+    if (!prop) return;
+    patchBox(target, {
+      decision: "accepted",
+      xy: prop.xy,
+      cls: prop.cls,
+      match: target.match,
+    });
+  }
+
+  function removeBox(target: Box) {
+    if (!d) return;
+    if (target.source !== null) patchBox(target, { decision: "rejected" });
+    else change({ ...d, boxes: d.boxes.filter((b) => b !== target) });
+    if (sel === target.id) S("");
+  }
+
+  function toggleClassVisibility(name: string) {
+    setHiddenClasses((prev) => {
+      const next = new Set(prev);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  }
+
+  function cycleBox(backwards: boolean) {
+    if (!d) return;
+    const candidates = d.boxes.filter(
+      (b) =>
+        b.decision !== "rejected" &&
+        (!hiddenClasses.size || !hiddenClasses.has(b.cls)),
+    );
+    if (!candidates.length) return;
+    const pendingList = candidates.filter((b) => b.decision === "pending");
+    const list = pendingList.length ? pendingList : candidates;
+    const curIdx = list.findIndex((b) => b.id === sel);
+    const nextIdx =
+      curIdx === -1
+        ? backwards
+          ? list.length - 1
+          : 0
+        : (curIdx + (backwards ? -1 : 1) + list.length) % list.length;
+    const target = list[nextIdx];
+    S(target.id);
+    modeSet("select");
+    if (focus) Z(target.side);
+    setInspTab("objects");
   }
 
   function edit(side: string, id: string, xy: number[]) {
@@ -632,14 +727,11 @@ export function Editor(p: Props) {
     S(key);
     modeSet("select");
     H(true);
+    setInspTab("objects");
   }
 
   function remove() {
-    if (d && o) {
-      if (o.source !== null) patch({ decision: "rejected" });
-      else change({ ...d, boxes: d.boxes.filter((b) => b !== o) });
-      S("");
-    }
+    if (o) removeBox(o);
   }
 
   useEffect(() => {
@@ -672,6 +764,35 @@ export function Editor(p: Props) {
         e.preventDefault();
         return;
       }
+      if (e.code === "Space" && !e.repeat) {
+        e.preventDefault();
+        setSpacePan(true);
+        return;
+      }
+      if (k === "tab") {
+        e.preventDefault();
+        cycleBox(e.shiftKey);
+        return;
+      }
+      if (k === "[") {
+        e.preventDefault();
+        if (p.idx > 0 && !busy && !reloading) p.prev();
+        return;
+      }
+      if (k === "]") {
+        e.preventDefault();
+        if (p.idx < p.total - 1 && !busy && !reloading) p.next();
+        return;
+      }
+      if (k === "a" && o && o.source !== null && !locked && !busy && !paused) {
+        e.preventDefault();
+        acceptBox(o);
+        return;
+      }
+      if (k === "d") {
+        setFocusDim((v) => !v);
+        return;
+      }
       if (k === "b") {
         modeSet("draw");
         H(true);
@@ -690,7 +811,7 @@ export function Editor(p: Props) {
         }
       }
       if (k === "delete") remove();
-      if (/^[1-5]$/.test(k)) {
+      if (/^[1-9]$/.test(k)) {
         const pickedCls = t.classes[+k - 1];
         if (pickedCls) {
           C(pickedCls);
@@ -701,9 +822,26 @@ export function Editor(p: Props) {
         Z(focus === "after" ? "before" : "after");
       }
     }
+    function keyUp(e: KeyboardEvent) {
+      if (e.code === "Space") setSpacePan(false);
+    }
+    function blur() {
+      setSpacePan(false);
+    }
     window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
+    window.addEventListener("keyup", keyUp);
+    window.addEventListener("blur", blur);
+    return () => {
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("keyup", keyUp);
+      window.removeEventListener("blur", blur);
+    };
   });
+
+  const step1Diff = useMemo(
+    () => computeStep1Diff(d?.boxes ?? [], t?.baseline_boxes),
+    [d?.boxes, t?.baseline_boxes],
+  );
 
   if (!t || !d) {
     const isInitialLoad = msg === "Đang tải…";
@@ -764,6 +902,10 @@ export function Editor(p: Props) {
     { keys: ["1–5"], label: "Chọn lớp; đổi lớp khung đang chọn" },
     { keys: ["G"], label: "Bật / tắt lưới 3×3" },
     { keys: ["H"], label: "Ẩn / hiện khung gán nhãn" },
+    { keys: ["D"], label: "Bật / tắt chế độ Tập trung (làm mờ khung khác)" },
+    { keys: ["Tab"], label: "Nhảy sang khung chờ duyệt / khung tiếp theo" },
+    { keys: ["A"], label: "Giữ gợi ý đang chọn" },
+    { keys: ["[", "]"], label: "Chuyển sang mẫu Trước / Sau" },
     ...(paired
       ? [{ keys: ["F"], label: "Phóng riêng luân phiên TRƯỚC / SAU" }]
       : []),
@@ -774,7 +916,7 @@ export function Editor(p: Props) {
     { keys: ["Ctrl", "Enter"], label: "Nộp & tiếp" },
     { keys: ["?"], label: "Mở / đóng bảng phím tắt & hướng dẫn" },
     { keys: ["Cuộn chuột"], label: "Thu phóng tại vị trí con trỏ" },
-    { keys: ["Shift + kéo"], label: "Kéo ảnh (hoặc dùng nút giữa chuột)" },
+    { keys: ["Space / Shift + kéo"], label: "Kéo ảnh (hoặc nút giữa chuột)" },
   ];
   const checklist: {
     done: boolean;
@@ -856,13 +998,15 @@ export function Editor(p: Props) {
   const checklistDone = checklist.filter((item) => item.done).length;
   const checklistTotal = checklist.length;
   const checklistAllDone = checklistDone === checklistTotal;
-  const modeMeta =
-    mode === "draw"
-      ? { label: "Vẽ khung", key: "B", Icon: SquareDashed }
-      : mode === "pan"
-        ? { label: "Kéo ảnh", key: "Shift", Icon: Hand }
-        : { label: "Chọn khung", key: "V", Icon: MousePointer2 };
+  const summaryMissing =
+    !d.scanned ||
+    !conclusionReady ||
+    (t.step === "reviewed" && !d.reason.trim());
   const zoomPercent = Math.round((cam[focus || sides[0]] || base).z * 100);
+  const diffChanges =
+    step1Diff.counts.added +
+    step1Diff.counts.modified +
+    step1Diff.counts.removed;
   const msgClass =
     saveIssue?.kind === "conflict" ||
     saveIssue?.kind === "error" ||
@@ -878,26 +1022,6 @@ export function Editor(p: Props) {
           ? "is-saved"
           : "";
 
-  const field = (
-    title: string,
-    value: string,
-    opts: string[],
-    on: (v: string) => void,
-    names = opts,
-  ) => (
-    <label className="field">
-      <span>{title}</span>
-      <select value={value} onChange={(e) => on(e.target.value)}>
-        <option value="">Chọn…</option>
-        {opts.map((v, i) => (
-          <option value={v} key={v}>
-            {names[i]}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-
   return (
     <>
       <article className="editor-column">
@@ -905,56 +1029,28 @@ export function Editor(p: Props) {
           <div className="editor-meta">
             <Tool
               icon={<PanelLeft />}
-              label={
-                p.left ? "Ẩn danh sách phân công" : "Hiện danh sách phân công"
-              }
+              label={p.left ? tr("hideQueue") : tr("showQueue")}
               active={p.left}
               click={p.toggle}
             />
             <strong className="task-id" title={t.id}>
               {t.id}
             </strong>
-            <span className="meta-tag">{t.ontology}</span>
-            <small className="meta-step">
+            <small
+              className={
+                "meta-step" + (t.step === "reviewed" ? " is-review" : "")
+              }
+            >
               {t.step === "reviewed"
-                ? "Bước 2"
+                ? tr("step2")
                 : t.step === "step1"
-                  ? "Bước 1"
-                  : "Độc lập"}
+                  ? tr("step1")
+                  : tr("stepIndependent")}
             </small>
-            {locked && <span className="meta-locked">Đã khóa</span>}
+            {locked && <span className="meta-locked">{tr("lockedBadge")}</span>}
           </div>
 
           <div className="tool-deck">
-            <div
-              className="tool-group is-modes"
-              role="group"
-              aria-label="Công cụ tương tác"
-            >
-              {(["select", "draw", "pan"] as const).map((m, i) => (
-                <Tool
-                  key={m}
-                  label={
-                    [
-                      "Chọn & chỉnh sửa khung",
-                      "Vẽ khung mới",
-                      "Di chuyển ảnh (hoặc giữ Shift + kéo)",
-                    ][i]
-                  }
-                  shortcut={["V", "B", "Shift"][i]}
-                  icon={[<MousePointer2 />, <SquareDashed />, <Hand />][i]}
-                  active={mode === m}
-                  click={() => {
-                    modeSet(m);
-                    if (m === "draw") {
-                      H(true);
-                      S("");
-                    }
-                  }}
-                />
-              ))}
-            </div>
-
             <div
               className="tool-group is-history"
               role="group"
@@ -962,14 +1058,14 @@ export function Editor(p: Props) {
             >
               <Tool
                 icon={<Undo2 />}
-                label="Hoàn tác thao tác"
+                label={tr("undo")}
                 shortcut="Ctrl+Z"
                 click={() => undo()}
                 disabled={!hist.current.length || frozen}
               />
               <Tool
                 icon={<Redo2 />}
-                label="Làm lại thao tác"
+                label={tr("redo")}
                 shortcut="Ctrl+Y"
                 click={() => undo(false)}
                 disabled={!future.current.length || frozen}
@@ -979,50 +1075,14 @@ export function Editor(p: Props) {
             <div
               className="tool-group is-view"
               role="group"
-              aria-label="Hiển thị và thu phóng"
+              aria-label="Thu phóng"
             >
               <Tool
-                icon={<Grid3X3 />}
-                active={grid}
-                label={
-                  grid ? "Tắt lưới căn chỉnh 3×3" : "Bật lưới căn chỉnh 3×3"
-                }
-                shortcut="G"
-                click={() => G(!grid)}
-              />
-              <Tool
-                icon={<Eye />}
-                active={show}
-                label={show ? "Ẩn khung gán nhãn" : "Hiện khung gán nhãn"}
-                shortcut="H"
-                click={() => H(!show)}
-              />
-              <Tool
-                icon={<Link2 />}
-                active={sync}
-                label={
-                  sync
-                    ? "Tắt đồng bộ thu phóng hai ảnh"
-                    : "Đồng bộ thu phóng hai ảnh"
-                }
-                click={() => {
-                  if (!sync) {
-                    V(
-                      Object.fromEntries(
-                        sides.map((s) => [s, cam[focus || sides[0]] || base]),
-                      ),
-                    );
-                  }
-                  Y(!sync);
-                }}
-              />
-              <span className="ws-toolbar-sep" aria-hidden="true" />
-              <Tool
                 icon={<RotateCcw />}
-                label="Đặt lại thu phóng vừa khung"
+                label={tr("resetZoom")}
                 click={() => V({})}
               />
-              <Tooltip content="Tỷ lệ thu phóng hiện tại · Cuộn chuột để thu phóng">
+              <Tooltip content={tr("zoomTip")}>
                 <span className="zoom-readout">{zoomPercent}%</span>
               </Tooltip>
             </div>
@@ -1030,11 +1090,7 @@ export function Editor(p: Props) {
 
           <div className="editor-right-controls">
             <Tooltip
-              content={
-                locked
-                  ? "Phiên bản · Thu hồi hoặc gửi yêu cầu mở khóa"
-                  : "Lịch sử phiên bản & thao tác quy trình"
-              }
+              content={locked ? tr("versionsTipLocked") : tr("versionsTipOpen")}
             >
               <button
                 type="button"
@@ -1047,7 +1103,7 @@ export function Editor(p: Props) {
                 onClick={(e) => void openWorkflow(e.currentTarget)}
               >
                 <History aria-hidden="true" />
-                <span>Phiên bản</span>
+                <span>{tr("versions")}</span>
                 {taskNotice && (
                   <span className="wf-btn-dot" aria-hidden="true" />
                 )}
@@ -1059,7 +1115,7 @@ export function Editor(p: Props) {
               role="group"
               aria-label="Thời gian thực hiện"
             >
-              <Tooltip content="Thời gian thực hiện mẫu hiện tại">
+              <Tooltip content={tr("timerTip")}>
                 <span
                   className={"timer-readout" + (paused ? " is-paused" : "")}
                 >
@@ -1068,7 +1124,7 @@ export function Editor(p: Props) {
               </Tooltip>
               <Tool
                 icon={paused ? <Play /> : <Pause />}
-                label={paused ? "Tiếp tục tính giờ" : "Tạm dừng tính giờ"}
+                label={paused ? tr("timerResume") : tr("timerPause")}
                 disabled={locked || busy}
                 click={togglePause}
               />
@@ -1083,7 +1139,7 @@ export function Editor(p: Props) {
                 <Tooltip
                   content={
                     <span className="ws-tip">
-                      <span>Phím tắt & danh sách kiểm tra</span>
+                      <span>{tr("helpTitle")}</span>
                       <kbd className="ws-tip-kbd">?</kbd>
                     </span>
                   }
@@ -1092,7 +1148,7 @@ export function Editor(p: Props) {
                     <Popover.Trigger>
                       <button
                         type="button"
-                        aria-label="Phím tắt & hướng dẫn (?)"
+                        aria-label={tr("helpLabel")}
                         className={"icon-btn" + (helpOpen ? " active" : "")}
                       >
                         <HelpCircle />
@@ -1109,18 +1165,15 @@ export function Editor(p: Props) {
                 >
                   <div className="help-head">
                     <div>
-                      <h4>Phím tắt & hướng dẫn</h4>
-                      <small>
-                        Đối chiếu phím thực tế và danh sách kiểm tra trước khi
-                        nộp
-                      </small>
+                      <h4>{tr("helpTitle")}</h4>
+                      <small>{tr("helpSubtitle")}</small>
                     </div>
                     <Popover.Close>
                       <button
                         type="button"
                         className="icon-btn help-close"
-                        aria-label="Đóng"
-                        title="Đóng (Esc)"
+                        aria-label={tr("close")}
+                        title={`${tr("close")} (Esc)`}
                       >
                         <X />
                       </button>
@@ -1128,7 +1181,7 @@ export function Editor(p: Props) {
                   </div>
                   <div className="help-grid">
                     <section className="help-section">
-                      <h5>Phím tắt & thao tác</h5>
+                      <h5>{tr("shortcutsHeading")}</h5>
                       <ul className="shortcut-list">
                         {shortcuts.map((item) => (
                           <li
@@ -1151,7 +1204,7 @@ export function Editor(p: Props) {
                       </ul>
                     </section>
                     <section className="help-section">
-                      <h5>Kiểm tra trước khi nộp</h5>
+                      <h5>{tr("checklistHeading")}</h5>
                       <ul className="checklist">
                         {checklist.map((item) => (
                           <li
@@ -1186,9 +1239,7 @@ export function Editor(p: Props) {
               <Tool
                 icon={p.fullscreen ? <Minimize /> : <Maximize />}
                 label={
-                  p.fullscreen
-                    ? "Thoát chế độ toàn màn hình"
-                    : "Mở chế độ toàn màn hình"
+                  p.fullscreen ? tr("fullscreenExit") : tr("fullscreenEnter")
                 }
                 shortcut={p.fullscreen ? "Esc" : undefined}
                 active={p.fullscreen}
@@ -1196,7 +1247,7 @@ export function Editor(p: Props) {
               />
               <Tool
                 icon={<PanelRight />}
-                label={p.right ? "Ẩn bảng thuộc tính" : "Hiện bảng thuộc tính"}
+                label={p.right ? tr("hideInspector") : tr("showInspector")}
                 active={p.right}
                 click={p.inspector}
               />
@@ -1204,11 +1255,83 @@ export function Editor(p: Props) {
           </div>
         </div>
 
+        {t.step === "reviewed" && !locked && (
+          <div
+            className="review-bar"
+            role="region"
+            aria-label={tr("reviewBannerTitle")}
+          >
+            <div className="review-bar-info">
+              <span className="review-bar-badge">
+                {tr("reviewBannerTitle")}
+              </span>
+              {t.baseline_boxes && (
+                <span className="review-diff-stats">
+                  {diffChanges === 0 ? (
+                    tr("reviewNoChanges")
+                  ) : (
+                    <>
+                      {step1Diff.counts.added > 0 && (
+                        <span className="diff-chip is-add">
+                          +{step1Diff.counts.added}
+                        </span>
+                      )}
+                      {step1Diff.counts.modified > 0 && (
+                        <span className="diff-chip is-mod">
+                          ~{step1Diff.counts.modified}
+                        </span>
+                      )}
+                      {step1Diff.counts.removed > 0 && (
+                        <span className="diff-chip is-rem">
+                          −{step1Diff.counts.removed}
+                        </span>
+                      )}
+                    </>
+                  )}
+                </span>
+              )}
+            </div>
+            <div className="review-bar-actions">
+              {t.baseline_boxes && (
+                <button
+                  type="button"
+                  className={"review-btn" + (showDiff ? " is-active" : "")}
+                  aria-pressed={showDiff}
+                  title={tr("reviewDiffTip")}
+                  onClick={() => setShowDiff((v) => !v)}
+                >
+                  <GitCompare size={13} aria-hidden="true" />
+                  <span>{tr("reviewDiffToggle")}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="review-btn is-warn"
+                title={tr("reviewReturnTip")}
+                disabled={busy || reloading}
+                onClick={(e) => void openWorkflow(e.currentTarget)}
+              >
+                <CornerUpLeft size={13} aria-hidden="true" />
+                <span>{tr("reviewReturnBtn")}</span>
+              </button>
+              <button
+                type="button"
+                className="review-btn is-approve"
+                disabled={frozen || saveIssue?.kind === "conflict"}
+                onClick={() => void submit()}
+              >
+                <Check size={13} aria-hidden="true" />
+                <span>{tr("reviewApproveBtn")}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {taskNotice && (
           <div className="task-notice" role="status" aria-live="polite">
             <div className="task-notice-body">
               <Bell aria-hidden="true" />
-              <span className="task-notice-label">Thông báo</span>
+              <span className="task-notice-label">{tr("noticeLabel")}</span>
               <span className="task-notice-text">{taskNotice}</span>
             </div>
             <button
@@ -1219,88 +1342,174 @@ export function Editor(p: Props) {
               onClick={(e) => void openWorkflow(e.currentTarget)}
             >
               <History aria-hidden="true" />
-              <span>Xem lịch sử</span>
+              <span>{tr("viewHistory")}</span>
             </button>
           </div>
         )}
 
-        <div className="stage">
-          {paused ? (
-            <div className="stage-pause">
-              <Pause size={22} />
-              <p>Đang nghỉ</p>
-              <small>Thời gian đã ghi nhận: {timerText}</small>
-              <Button variant="soft" size="2" onClick={togglePause}>
-                <Play size={14} />
-                Tiếp tục làm việc
-              </Button>
-            </div>
-          ) : (
-            sides
-              .filter((side) => !focus || focus === side)
-              .map((side) => (
-                <Viewer
-                  key={side}
-                  name={side}
-                  url={urls[side]}
-                  size={t.sizes[side]}
-                  boxes={d.boxes.filter(
-                    (b) => b.side === side && b.decision !== "rejected",
-                  )}
-                  selected={sel}
-                  classes={t.classes}
-                  grid={grid}
-                  show={show}
-                  focus={!!focus}
-                  expand={() => Z(focus ? "" : side)}
-                  cam={cam[side] || base}
-                  view={(v) => view(side, v)}
-                  mode={mode}
-                  pick={S}
-                  edit={(id, xy) => edit(side, id, xy)}
-                  readonly={frozen}
+        <div className="canvas-shell">
+          <nav className="tool-rail" aria-label="Công cụ vẽ và lớp">
+            <div className="rail-group">
+              {(["select", "draw", "pan"] as const).map((m, i) => (
+                <Tool
+                  key={m}
+                  label={[tr("toolSelect"), tr("toolDraw"), tr("toolPan")][i]}
+                  shortcut={["V", "B", "Space"][i]}
+                  icon={[<MousePointer2 />, <SquareDashed />, <Hand />][i]}
+                  active={mode === m}
+                  click={() => {
+                    modeSet(m);
+                    if (m === "draw") {
+                      H(true);
+                      S("");
+                    }
+                  }}
                 />
-              ))
-          )}
-        </div>
+              ))}
+            </div>
 
-        <div className="palette-bar">
-          <span
-            className={"palette-mode-pill is-" + mode}
-            title={`Chế độ hiện tại: ${modeMeta.label} (${modeMeta.key})`}
-          >
-            <modeMeta.Icon size={12} aria-hidden="true" />
-            <span>{modeMeta.label}</span>
-            <kbd>{modeMeta.key}</kbd>
-          </span>
-          <div className="palette-items">
-            {t.classes.map((c, i) => (
-              <button
-                type="button"
-                key={c}
-                className={"palette-btn" + (cls === c ? " chosen" : "")}
-                style={
-                  {
-                    "--cls-color": colors[i] || "#eceff4",
-                  } as React.CSSProperties
-                }
-                onClick={() => {
-                  C(c);
-                  modeSet("draw");
-                  H(true);
-                  S("");
-                }}
-              >
-                <span className="palette-swatch" aria-hidden="true" />
-                <span className="palette-key">{i + 1}</span> <span>{c}</span>
-              </button>
-            ))}
+            <span className="rail-sep" aria-hidden="true" />
+
+            <div className="rail-group">
+              <Tool
+                icon={<Focus />}
+                active={focusDim}
+                label={focusDim ? tr("focusOff") : tr("focusOn")}
+                shortcut="D"
+                click={() => setFocusDim((v) => !v)}
+              />
+              <Tool
+                icon={<Grid3X3 />}
+                active={grid}
+                label={grid ? tr("gridOff") : tr("gridOn")}
+                shortcut="G"
+                click={() => G(!grid)}
+              />
+              <Tool
+                icon={<Eye />}
+                active={show}
+                label={show ? tr("boxesHide") : tr("boxesShow")}
+                shortcut="H"
+                click={() => H(!show)}
+              />
+              {paired && (
+                <Tool
+                  icon={<Link2 />}
+                  active={sync}
+                  label={sync ? tr("syncOff") : tr("syncOn")}
+                  click={() => {
+                    if (!sync) {
+                      V(
+                        Object.fromEntries(
+                          sides.map((s) => [s, cam[focus || sides[0]] || base]),
+                        ),
+                      );
+                    }
+                    Y(!sync);
+                  }}
+                />
+              )}
+            </div>
+
+            <span className="rail-sep" aria-hidden="true" />
+
+            <div
+              className="rail-classes"
+              role="group"
+              aria-label={tr("classesAria")}
+            >
+              {t.classes.map((c, i) => {
+                const isHidden = hiddenClasses.has(c);
+                return (
+                  <Tooltip key={c} content={`${i + 1} · ${c}`}>
+                    <button
+                      type="button"
+                      className={
+                        "rail-class-btn" +
+                        (cls === c ? " chosen" : "") +
+                        (isHidden ? " is-hidden" : "")
+                      }
+                      style={
+                        {
+                          "--cls-color": colors[i] || "#eceff4",
+                        } as React.CSSProperties
+                      }
+                      aria-label={`${i + 1} ${c}`}
+                      onClick={() => {
+                        C(c);
+                        modeSet("draw");
+                        H(true);
+                        S("");
+                      }}
+                    >
+                      <span className="rail-swatch" aria-hidden="true" />
+                      <span className="rail-key">{i + 1}</span>
+                    </button>
+                  </Tooltip>
+                );
+              })}
+            </div>
+          </nav>
+
+          <div className="stage">
+            {paused ? (
+              <div className="stage-pause">
+                <Pause size={22} />
+                <p>{tr("pausedTitle")}</p>
+                <small>
+                  {tr("pausedElapsed")} {timerText}
+                </small>
+                <Button variant="soft" size="2" onClick={togglePause}>
+                  <Play size={14} />
+                  {tr("resumeWork")}
+                </Button>
+              </div>
+            ) : (
+              sides
+                .filter((side) => !focus || focus === side)
+                .map((side) => (
+                  <Viewer
+                    key={side}
+                    name={side}
+                    url={urls[side]}
+                    size={t.sizes[side]}
+                    boxes={d.boxes.filter(
+                      (b) => b.side === side && b.decision !== "rejected",
+                    )}
+                    selected={sel}
+                    hovered={hoveredId}
+                    focusDim={focusDim}
+                    hiddenClasses={hiddenClasses}
+                    showDiff={showDiff && t.step === "reviewed"}
+                    diffById={step1Diff.byId}
+                    removedBoxes={step1Diff.removed.filter(
+                      (b) => b.side === side,
+                    )}
+                    classes={t.classes}
+                    grid={grid}
+                    show={show}
+                    focus={!!focus}
+                    expand={() => Z(focus ? "" : side)}
+                    cam={cam[side] || base}
+                    view={(v) => view(side, v)}
+                    mode={mode}
+                    spacePan={spacePan}
+                    pick={(id) => {
+                      S(id);
+                      if (id) setInspTab("objects");
+                    }}
+                    onHover={setHoveredId}
+                    edit={(id, xy) => edit(side, id, xy)}
+                    onQuickAccept={(box) => acceptBox(box)}
+                    onQuickRemove={(box) => removeBox(box)}
+                    onQuickClass={(box, nextCls) =>
+                      patchBox(box, { cls: nextCls })
+                    }
+                    readonly={frozen}
+                  />
+                ))
+            )}
           </div>
-          <span className="palette-hint">
-            {paired
-              ? "F: phóng riêng · Cuộn: thu phóng · Shift+kéo: di chuyển"
-              : "Cuộn: thu phóng · Shift+kéo: di chuyển"}
-          </span>
         </div>
 
         {saveIssue && (
@@ -1444,7 +1653,7 @@ export function Editor(p: Props) {
                 <AlertCircle size={12} aria-hidden="true" />
               )}
               <span>
-                Kiểm tra {checklistDone}/{checklistTotal}
+                {tr("readinessLabel")} {checklistDone}/{checklistTotal}
               </span>
             </button>
           )}
@@ -1461,7 +1670,7 @@ export function Editor(p: Props) {
                 onClick={p.prev}
               >
                 <ChevronLeft />
-                <span>Trước</span>
+                <span>{tr("prev")}</span>
               </button>
               {p.total > 0 && (
                 <span
@@ -1477,7 +1686,7 @@ export function Editor(p: Props) {
                 onClick={p.next}
                 disabled={busy || reloading || p.idx >= p.total - 1}
               >
-                <span>Sau</span>
+                <span>{tr("next")}</span>
                 <ChevronRight />
               </button>
             </div>
@@ -1487,7 +1696,7 @@ export function Editor(p: Props) {
               onClick={() => void submit()}
             >
               {busy && <Loader2 size={14} className="rp-spin" />}
-              {locked ? "Đã nộp" : "Nộp & tiếp"}
+              {locked ? tr("submitted") : tr("submitAndNext")}
               {!busy && <ArrowRight size={15} />}
             </Button>
           </div>
@@ -1496,311 +1705,94 @@ export function Editor(p: Props) {
 
       {p.right && (
         <aside className="inspector">
-          <div className="panel-head">
-            <h3>Đối tượng</h3>
-            <span className={"pending-label" + (pending ? " has-pending" : "")}>
-              {pending} chờ duyệt
-            </span>
-          </div>
-
-          {t.run && (
-            <div className="run-meta">
-              {t.run === "simulated-from-reviewed-boxes"
-                ? "Gợi ý mô phỏng · L200"
-                : t.run}
-            </div>
-          )}
-
-          <div className="objects">
-            {d.boxes.map((b, i) => {
-              const sidePrefix =
-                b.side === "before" ? "B" : b.side === "real" ? "R" : "A";
-              const sideIndex =
-                d.boxes
-                  .slice(0, i)
-                  .filter((a) => a.side === b.side && a.decision !== "rejected")
-                  .length + 1;
-              const decisionLabel =
-                {
-                  accepted: "Giữ",
-                  manual: "Vẽ",
-                  modified: "Sửa",
-                  pending: "Chờ",
-                  rejected: "Loại",
-                }[b.decision] || b.decision;
-              return (
-                <button
-                  type="button"
-                  key={b.id}
-                  className={
-                    "object-row" +
-                    (sel === b.id ? " active" : "") +
-                    (b.decision === "rejected" ? " is-rejected" : "")
-                  }
-                  onClick={() => {
-                    S(b.id);
-                    modeSet("select");
-                    if (focus) Z(b.side);
-                  }}
-                >
-                  <strong
-                    className="object-tag"
-                    style={{
-                      backgroundColor:
-                        b.valid === "ambiguous"
-                          ? "#cfd5df"
-                          : colors[t.classes.indexOf(b.cls)] || "#cfd5df",
-                    }}
-                  >
-                    {sidePrefix}
-                    {sideIndex}
-                  </strong>
-                  <span className="object-cls">{b.cls}</span>
-                  <small className={"object-decision " + b.decision}>
-                    {decisionLabel}
-                  </small>
-                </button>
-              );
-            })}
-            {!d.boxes.length && (
-              <small className="objects-empty">
-                Chọn lớp rồi kéo trên ảnh để vẽ.
-              </small>
-            )}
-          </div>
-
-          <div className="inspector-body">
-            <fieldset disabled={frozen}>
-              {o ? (
-                <div className="inspector-section is-selected-box">
-                  <div className="object-actions">
-                    {o.source !== null && (
-                      <Button
-                        variant="soft"
-                        size="1"
-                        onClick={() =>
-                          patch({
-                            decision: "accepted",
-                            xy: t.proposals[o.source!].xy,
-                            cls: t.proposals[o.source!].cls,
-                            match: o.match,
-                          })
-                        }
-                      >
-                        {o.decision === "modified" ? "Khôi phục" : "Giữ gợi ý"}
-                      </Button>
-                    )}
-                    <Tool
-                      icon={<Copy />}
-                      label="Sao chép"
-                      click={() => edit(o.side, "", o.xy)}
-                    />
-                    <button
-                      type="button"
-                      className="danger-btn push"
-                      onClick={remove}
-                    >
-                      <Trash2 />
-                      <span>{o.source === null ? "Xóa" : "Loại"}</span>
-                    </button>
-                  </div>
-
-                  {o.decision !== "rejected" ? (
-                    <>
-                      {field(
-                        "Lớp",
-                        o.cls,
-                        t.classes,
-                        (v) => v && patch({ cls: v }),
-                      )}
-
-                      <div className="coords" key={o.id + o.xy.join()}>
-                        {o.xy.map((v, i) => (
-                          <label className="field" key={i}>
-                            <span>{["X₁", "Y₁", "X₂", "Y₂"][i]}</span>
-                            <input
-                              type="number"
-                              defaultValue={v}
-                              onBlur={(e) => {
-                                const q = [...o.xy];
-                                q[i] = Number(e.target.value);
-                                const [w, h] = t.sizes[o.side];
-                                if (
-                                  q[0] >= 0 &&
-                                  q[1] >= 0 &&
-                                  q[2] <= w &&
-                                  q[3] <= h &&
-                                  q[2] > q[0] &&
-                                  q[3] > q[1]
-                                ) {
-                                  if (q[i] !== v) patch({ xy: q });
-                                } else {
-                                  e.target.value = String(v);
-                                }
-                              }}
-                            />
-                          </label>
-                        ))}
-                      </div>
-
-                      {d.boxes.some(
-                        (b) =>
-                          b !== o &&
-                          b.side === o.side &&
-                          b.decision !== "rejected" &&
-                          String(b.xy) === String(o.xy),
-                      ) && (
-                        <small className="inline-warn">
-                          ⚠ Có khung trùng tọa độ
-                        </small>
-                      )}
-
-                      {field(
-                        "Đối tượng cứu hộ",
-                        o.valid,
-                        ["true", "false", "ambiguous"],
-                        (valid) => patch({ valid }),
-                        ["Hợp lệ", "Không hợp lệ", "Ignore · Chưa rõ"],
-                      )}
-
-                      {o.side === "after" &&
-                        field(
-                          "Nguồn gốc",
-                          o.new,
-                          ["true", "false", "ambiguous"],
-                          (v) => patch({ new: v }),
-                          ["Mới thêm", "Có sẵn", "Chưa rõ"],
-                        )}
-
-                      {o.side === "after" &&
-                        o.new === "false" &&
-                        field(
-                          "Liên kết Before",
-                          o.match,
-                          d.boxes
-                            .filter(
-                              (b) =>
-                                b.side === "before" &&
-                                b.valid === "true" &&
-                                b.cls === o.cls &&
-                                b.decision !== "rejected",
-                            )
-                            .map((b) => b.id),
-                          (match) => patch({ match }),
-                          d.boxes
-                            .filter(
-                              (b) =>
-                                b.side === "before" &&
-                                b.decision !== "rejected",
-                            )
-                            .map((b, i) => ({ b, i }))
-                            .filter(
-                              ({ b }) => b.valid === "true" && b.cls === o.cls,
-                            )
-                            .map(({ i }) => "B" + (i + 1)),
-                        )}
-
-                      {field(
-                        "Che khuất",
-                        o.occ,
-                        ["none", "partial", "heavy"],
-                        (occ) => patch({ occ }),
-                        ["Không", "Một phần", "Nhiều"],
-                      )}
-
-                      <input
-                        placeholder="Ghi chú đối tượng"
-                        value={o.notes}
-                        onChange={(e) => patch({ notes: e.target.value })}
-                      />
-                    </>
-                  ) : (
-                    <p className="inline-note">
-                      Đề xuất này đã bị loại. Dùng nút Giữ gợi ý để khôi phục.
-                    </p>
-                  )}
-                </div>
-              ) : (
-                d.boxes.length > 0 && (
-                  <div className="inspector-section">
-                    <p className="inline-note">
-                      Chọn đối tượng trên ảnh hoặc trong danh sách để chỉnh
-                      thuộc tính.
-                    </p>
-                  </div>
-                )
+          <div
+            className="insp-tabs"
+            role="tablist"
+            aria-label="Bảng thuộc tính"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={inspTab === "objects"}
+              className={
+                "insp-tab" + (inspTab === "objects" ? " is-active" : "")
+              }
+              onClick={() => setInspTab("objects")}
+            >
+              <span>{tr("tabObjects")}</span>
+              <span
+                className={"insp-tab-badge" + (pending > 0 ? " is-warn" : "")}
+              >
+                {pending > 0
+                  ? `${pending} ${tr("pendingCount")}`
+                  : activeBoxes.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={inspTab === "summary"}
+              className={
+                "insp-tab" + (inspTab === "summary" ? " is-active" : "")
+              }
+              onClick={() => setInspTab("summary")}
+            >
+              <span>{tr("tabSummary")}</span>
+              {summaryMissing && !locked && (
+                <span className="insp-tab-dot" aria-hidden="true" />
               )}
-
-              <div className="inspector-section">
-                <h3 className="section-title">Kết luận</h3>
-                <label className="check-row">
-                  <input
-                    type="checkbox"
-                    checked={d.scanned}
-                    onChange={() => change({ ...d, scanned: !d.scanned })}
-                  />
-                  <span>Đã rà toàn bộ {real ? "ảnh" : "hai ảnh"}</span>
-                </label>
-
-                {real ? (
-                  field(
-                    "Góc nhìn",
-                    d.view,
-                    ["ground", "elevated", "aerial"],
-                    (view) => change({ ...d, view }),
-                  )
-                ) : !d.revealed ? (
-                  <Button
-                    variant="soft"
-                    size="2"
-                    disabled={!d.scanned}
-                    onClick={async () => {
-                      try {
-                        P(
-                          await api("/instruction/" + encodeURIComponent(t.id)),
-                        );
-                        change({ ...latest.current!, revealed: true });
-                      } catch (e) {
-                        M(String(e));
-                      }
-                    }}
-                  >
-                    Xem yêu cầu & kết luận
-                  </Button>
-                ) : (
-                  <>
-                    <div className="prompt-callout">{prompt}</div>
-                    {field(
-                      "Kết quả sinh",
-                      d.status,
-                      [
-                        "valid",
-                        "missing_requested_object",
-                        "invalid_object",
-                        "severe_scene_corruption",
-                        "ambiguous",
-                      ],
-                      (status) => change({ ...d, status }),
-                    )}
-                  </>
-                )}
-
-                <input
-                  value={d.notes}
-                  placeholder="Ghi chú mẫu"
-                  onChange={(e) => change({ ...d, notes: e.target.value })}
-                />
-
-                {t.step === "reviewed" && (
-                  <input
-                    value={d.reason}
-                    placeholder="Kết luận / lý do sửa bước 2"
-                    onChange={(e) => change({ ...d, reason: e.target.value })}
-                  />
-                )}
-              </div>
-            </fieldset>
+            </button>
           </div>
+
+          {inspTab === "objects" ? (
+            <ObjectInspector
+              task={t}
+              draft={d}
+              selectedId={sel}
+              hoveredId={hoveredId}
+              activeClass={cls}
+              hiddenClasses={hiddenClasses}
+              frozen={frozen}
+              onSelect={(id, side) => {
+                S(id);
+                modeSet("select");
+                if (focus) Z(side);
+              }}
+              onHover={setHoveredId}
+              onPickClass={(name) => {
+                C(name);
+                modeSet("draw");
+                H(true);
+                S("");
+              }}
+              onToggleClassVisibility={toggleClassVisibility}
+              onAcceptProposal={() => {
+                if (o) acceptBox(o);
+              }}
+              onDuplicate={() => {
+                if (o) edit(o.side, "", o.xy);
+              }}
+              onRemove={remove}
+              onPatch={patch}
+            />
+          ) : (
+            <SampleSummary
+              task={t}
+              draft={d}
+              real={real}
+              prompt={prompt}
+              frozen={frozen}
+              onChange={(next) => change(next)}
+              onRevealPrompt={async () => {
+                try {
+                  P(await api("/instruction/" + encodeURIComponent(t.id)));
+                  change({ ...latest.current!, revealed: true });
+                } catch (e) {
+                  M(String(e));
+                }
+              }}
+            />
+          )}
         </aside>
       )}
       {workflowOpen && (

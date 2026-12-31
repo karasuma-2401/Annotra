@@ -1,5 +1,6 @@
 const { expect } = require("@playwright/test");
 const password = "Fixture-Studio-Only-2026";
+let seeded = false;
 async function login(page, name, code) {
   await page.goto("/");
   if (code) await page.getByText("Tôi có mã mời").click();
@@ -23,6 +24,10 @@ async function activateByLink(page, link, expectedName) {
   await page.locator("header").waitFor({ timeout: 6000 });
 }
 async function setup(page) {
+  if (seeded) {
+    await login(page, "alice");
+    return;
+  }
   await page.goto("/");
   await page.locator(".gateway input").first().waitFor();
   await page.screenshot({
@@ -99,6 +104,7 @@ async function setup(page) {
       await page.screenshot({ path: "private/dashboard.png" });
     }
   }
+  seeded = true;
   await page.getByText("Đăng xuất").click();
   await page.locator(".gateway input").first().waitFor();
   await login(page, "alice");

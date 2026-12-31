@@ -32,6 +32,7 @@ test("workspace, saved layout, comparison and inbox", async ({ page }) => {
   await page.reload();
   await expect(button(/Ẩn danh sách phân công/)).toBeVisible();
   await button(/Ẩn danh sách phân công/).click();
+  await page.getByRole("tab", { name: "Tổng kết" }).click();
   const notes = page.getByPlaceholder("Ghi chú mẫu");
   for (const label of ["first revision", "second revision"]) {
     const saved = page.waitForResponse(

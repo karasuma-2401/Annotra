@@ -1,4 +1,5 @@
 import { type WorkspaceJob } from "./types";
+import { useLocale } from "../../shared/i18n";
 
 import {
   useState,
@@ -69,6 +70,7 @@ export function PersonalDashboard({
   onSelectTask,
   onOpenChange,
 }: PersonalDashboardProps) {
+  const { lang } = useLocale();
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<DashFilter>("all");
   const [query, setQuery] = useState("");
@@ -263,7 +265,7 @@ export function PersonalDashboard({
           onClick={openDialog}
         >
           <ClipboardCheck aria-hidden="true" />
-          <span>Công việc</span>
+          <span>{lang === "en" ? "My Tasks" : "Công việc"}</span>
           {counts.returned > 0 && (
             <span
               className="ws-header-badge"

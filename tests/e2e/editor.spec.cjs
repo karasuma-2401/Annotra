@@ -35,10 +35,14 @@ test("draw and save", async ({ page }) => {
   await expect(
     page.locator(".photo").first().locator("[data-id]").first(),
   ).toBeVisible();
+  await page.getByRole("tab", { name: "Tổng kết" }).click();
   const notes = page.getByPlaceholder("Ghi chú mẫu");
-  const button = (name) => page.getByRole("button",{name,exact:true});
-  await page.route("**/api/task/**", route =>
-    route.request().method() === "PUT" ? route.abort("internetdisconnected") : route.continue());
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  await page.route("**/api/task/**", (route) =>
+    route.request().method() === "PUT"
+      ? route.abort("internetdisconnected")
+      : route.continue(),
+  );
   await notes.fill("offline pilot");
   await expect(button("Thử lưu lại")).toBeVisible();
   await expect(notes).toHaveValue("offline pilot");
@@ -47,7 +51,8 @@ test("draw and save", async ({ page }) => {
   await expect(page.locator(".message-text")).toContainText("Đã lưu");
   const other = await page.context().newPage();
   await other.goto("/");
-  await other.getByRole("button",{name:"Sau",exact:true}).click();
+  await other.getByRole("button", { name: "Sau", exact: true }).click();
+  await other.getByRole("tab", { name: "Tổng kết" }).click();
   const remote = other.getByPlaceholder("Ghi chú mẫu");
   await expect(remote).toHaveValue("offline pilot");
   await remote.fill("new server revision");
@@ -57,7 +62,7 @@ test("draw and save", async ({ page }) => {
   await button("Tải bản máy chủ").click();
   await button("Hủy").click();
   await expect(notes).toHaveValue("local edit");
-  await page.screenshot({path:"private/conflict.png"});
+  await page.screenshot({ path: "private/conflict.png" });
   await button("Tải bản máy chủ").click();
   await button("Xác nhận tải bản máy chủ").click();
   await expect(notes).toHaveValue("new server revision");
@@ -67,4 +72,3 @@ test("draw and save", async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.screenshot({ path: "private/wide.png" });
 });
-

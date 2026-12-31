@@ -4,6 +4,8 @@ import { Theme } from "@radix-ui/themes";
 
 import { Sun, Moon } from "lucide-react";
 
+import { useLocale } from "./i18n";
+
 export type ThemeMode = "light" | "dark";
 
 const THEME_STORAGE_KEY = "rp-theme";
@@ -85,29 +87,36 @@ export function StudioTheme({ children }: { children: React.ReactNode }) {
 
 export function ThemeToggle() {
   const { theme, setTheme } = useThemeMode();
+  const { lang } = useLocale();
+  const lightLabel = lang === "en" ? "Light theme" : "Giao diện sáng";
+  const darkLabel = lang === "en" ? "Dark theme" : "Giao diện tối";
   return (
-    <div className="theme-toggle" role="group" aria-label="Chọn giao diện">
+    <div
+      className="theme-toggle"
+      role="group"
+      aria-label={lang === "en" ? "Theme" : "Chọn giao diện"}
+    >
       <button
         type="button"
         className={"theme-toggle-btn" + (theme === "light" ? " active" : "")}
         aria-pressed={theme === "light"}
-        aria-label="Giao diện sáng"
-        title="Giao diện sáng"
+        aria-label={lightLabel}
+        title={lightLabel}
         onClick={() => setTheme("light")}
       >
         <Sun aria-hidden="true" />
-        <span>Sáng</span>
+        <span>{lang === "en" ? "Light" : "Sáng"}</span>
       </button>
       <button
         type="button"
         className={"theme-toggle-btn" + (theme === "dark" ? " active" : "")}
         aria-pressed={theme === "dark"}
-        aria-label="Giao diện tối"
-        title="Giao diện tối"
+        aria-label={darkLabel}
+        title={darkLabel}
         onClick={() => setTheme("dark")}
       >
         <Moon aria-hidden="true" />
-        <span>Tối</span>
+        <span>{lang === "en" ? "Dark" : "Tối"}</span>
       </button>
     </div>
   );

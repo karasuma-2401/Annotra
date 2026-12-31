@@ -204,6 +204,7 @@ def task(key: str, u=actor_dependency):
             "rev": last.rev if last else 0,
             "final": bool(last and last.final),
             "data": data,
+            "baseline_boxes": prev.data.get("boxes", []) if prev else None,
             "instruction": it.get("instruction", "Chưa có yêu cầu sinh")
             if data.get("revealed")
             else None,

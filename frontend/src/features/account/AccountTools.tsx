@@ -23,6 +23,8 @@ import {
   CheckCircle2,
 } from "lucide-react";
 
+import { useLocale } from "../../shared/i18n";
+
 type RequestFn = (path: string, data?: unknown) => Promise<any>;
 
 export interface AccountToolsProps {
@@ -198,6 +200,7 @@ export function AccountTools({
   task?: string;
   flush?: () => Promise<boolean>;
 }) {
+  const { lang } = useLocale();
   const hasTask = typeof task === "string" && task.trim().length > 0;
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const historyTabRef = useRef<HTMLButtonElement | null>(null);
@@ -469,7 +472,7 @@ export function AccountTools({
         aria-expanded={open}
       >
         <User size={14} aria-hidden="true" />
-        <span>Tài khoản</span>
+        <span>{lang === "en" ? "Account" : "Tài khoản"}</span>
       </button>
 
       <dialog

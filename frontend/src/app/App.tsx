@@ -18,6 +18,8 @@ import { NotificationCenter } from "../features/workspace/NotificationCenter";
 
 import { ThemeToggle } from "../shared/theme";
 
+import { LocaleToggle, useLocale } from "../shared/i18n";
+
 import { Tool } from "../shared/Tool";
 
 import {
@@ -36,6 +38,7 @@ import { AccountTools } from "../features/account/AccountTools";
 import { Editor } from "../features/editor/Editor";
 
 export function App() {
+  const { t } = useLocale();
   const actor = identity.name;
   const [tasks, list] = useState<Job[]>([]);
   const [current, open] = useState("");
@@ -179,7 +182,6 @@ export function App() {
       <header className="app-header">
         <Brand />
         <span className="rp-divider" aria-hidden="true" />
-        <small className="app-context">Thử nghiệm</small>
         <PersonalDashboard
           tasks={tasks}
           current={current}
@@ -192,9 +194,9 @@ export function App() {
 
         <div
           className="push header-progress"
-          title={`Đã nộp ${completed}/${tasks.length} (${completedPct}%)${
-            returnedActive ? ` · ${returnedActive} trả về` : ""
-          }${draftClean ? ` · ${draftClean} đang làm` : ""}`}
+          title={`${completed}/${tasks.length} (${completedPct}%)${
+            returnedActive ? ` · ${returnedActive} ${t("returnedPill")}` : ""
+          }${draftClean ? ` · ${draftClean} ${t("filterDraft")}` : ""}`}
         >
           <div className="progress-track">
             <Progress
@@ -216,10 +218,11 @@ export function App() {
           onSelectTask={openFromInbox}
         />
 
+        <LocaleToggle />
         <ThemeToggle />
 
         <Tool
-          label="Xuất bản đã nộp"
+          label={t("exportSubmitted")}
           icon={<Download />}
           click={() => {
             api("/export")
@@ -238,14 +241,14 @@ export function App() {
         <button
           type="button"
           className="ghost-btn header-logout"
-          aria-label="Đăng xuất"
-          title="Đăng xuất"
+          aria-label={t("logout")}
+          title={t("logout")}
           onClick={async () => {
             if (await flush.current()) await logout();
           }}
         >
           <LogOut />
-          <span>Đăng xuất</span>
+          <span>{t("logout")}</span>
         </button>
       </header>
 
@@ -260,7 +263,7 @@ export function App() {
         {left && (
           <aside className="queue">
             <div className="panel-head">
-              <h3>Phân công</h3>
+              <h3>{t("queue")}</h3>
               <span className="panel-count push">{tasks.length}</span>
             </div>
             {tasks.length > 0 && (
@@ -291,8 +294,8 @@ export function App() {
               <div className="search-box">
                 <Search aria-hidden="true" />
                 <input
-                  placeholder="Tìm mã ảnh…"
-                  aria-label="Tìm mã ảnh"
+                  placeholder={t("searchPlaceholder")}
+                  aria-label={t("searchAria")}
                   value={query}
                   onChange={(e) => search(e.target.value)}
                 />
@@ -300,7 +303,7 @@ export function App() {
                   <button
                     type="button"
                     className="search-clear"
-                    aria-label="Xóa tìm kiếm"
+                    aria-label={t("clearSearch")}
                     onClick={() => search("")}
                   >
                     <X aria-hidden="true" />
@@ -308,58 +311,61 @@ export function App() {
                 )}
               </div>
               <select
-                aria-label="Lọc trạng thái mẫu"
+                aria-label={t("filterAria")}
                 value={filter}
                 onChange={(e) => F(e.target.value)}
               >
-                <option value="all">Tất cả</option>
-                <option value="todo">Chưa làm</option>
-                <option value="draft">Đang làm</option>
-                <option value="done">Đã nộp</option>
+                <option value="all">{t("filterAll")}</option>
+                <option value="todo">{t("filterTodo")}</option>
+                <option value="draft">{t("filterDraft")}</option>
+                <option value="done">{t("filterDone")}</option>
               </select>
             </div>
             <div className="queue-list">
-              {filteredTasks.map((t) => (
+              {filteredTasks.map((job) => (
                 <button
                   type="button"
-                  key={t.id}
-                  onClick={() => void go(t.id)}
-                  aria-current={current === t.id ? "true" : undefined}
+                  key={job.id}
+                  onClick={() => void go(job.id)}
+                  aria-current={current === job.id ? "true" : undefined}
                   className={
                     "queue-item" +
-                    (current === t.id ? " active" : "") +
-                    (t.returned && t.state !== "done" ? " is-returned" : "")
+                    (current === job.id ? " active" : "") +
+                    (job.returned && job.state !== "done" ? " is-returned" : "")
                   }
                 >
-                  <span className={"state-dot " + t.state} aria-hidden="true" />
-                  <span className="queue-id" title={t.id}>
-                    {t.id}
+                  <span
+                    className={"state-dot " + job.state}
+                    aria-hidden="true"
+                  />
+                  <span className="queue-id" title={job.id}>
+                    {job.id}
                   </span>
-                  {t.returned && (
+                  {job.returned && (
                     <span
                       className="ws-returned-pill"
-                      title="Mẫu bị trả về sửa"
+                      title={t("returnedTitle")}
                     >
-                      Trả về
+                      {t("returnedPill")}
                     </span>
                   )}
                   <small className="queue-mode">
-                    {t.review
-                      ? "Bước 2"
-                      : t.mode === "independent"
-                        ? "Độc lập"
-                        : t.mode === "assisted"
-                          ? "Gợi ý"
-                          : "Trống"}
+                    {job.review
+                      ? t("modeStep2")
+                      : job.mode === "independent"
+                        ? t("modeIndependent")
+                        : job.mode === "assisted"
+                          ? t("modeAssisted")
+                          : t("modeBlank")}
                   </small>
                 </button>
               ))}
               {!filteredTasks.length && (
-                <div className="queue-empty">Không tìm thấy mẫu phù hợp.</div>
+                <div className="queue-empty">{t("noMatchingSamples")}</div>
               )}
             </div>
             <small className="queue-foot">
-              {identity.name} · Phiên cá nhân
+              {identity.name} · {t("personalSession")}
             </small>
           </aside>
         )}

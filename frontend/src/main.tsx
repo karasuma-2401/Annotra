@@ -2,6 +2,8 @@ import { createRoot } from "react-dom/client";
 
 import { StudioTheme } from "./shared/theme";
 
+import { StudioLocale } from "./shared/i18n";
+
 import { Gate } from "./app/Gate";
 
 import { App } from "./app/App";
@@ -25,9 +27,11 @@ import "./features/workspace/workspace.css";
 import "./features/workflow/compare.css";
 
 createRoot(document.getElementById("root")!).render(
-  <StudioTheme>
-    <Gate>
-      <App />
-    </Gate>
-  </StudioTheme>,
+  <StudioLocale>
+    <StudioTheme>
+      <Gate>
+        <App />
+      </Gate>
+    </StudioTheme>
+  </StudioLocale>,
 );
