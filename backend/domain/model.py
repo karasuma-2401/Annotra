@@ -107,10 +107,13 @@ class Box(Strict):
     match: str = ""
     occ: Literal["", "none", "partial", "heavy"] = ""
     notes: str = Field(default="", max_length=4000)
+    attrs: dict[str, str | bool] = Field(default_factory=dict)
 
 
 class Draft(Strict):
     boxes: list[Box] = Field(max_length=2000)
+    labels: list[str] = Field(default_factory=list, max_length=64)
+    attrs: dict[str, str | bool] = Field(default_factory=dict)
     scanned: bool = False
     status: Literal[
         "",

@@ -1,22 +1,39 @@
 """Content-addressed private pilot storage. No public object URLs."""
 
+import io
 import json
 import os
 import re
 import threading
 from collections import OrderedDict
 from contextlib import closing
+from pathlib import Path
 
 import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import HTTPException
+from PIL import Image, UnidentifiedImageError
 from sqlalchemy.engine import make_url
 
 from backend.domain.model import digest, load_project, parse_manifest
 
 LIMIT = 32 * 1024 * 1024
 IMAGE_CACHE_BYTES = 48 * 1024 * 1024
+
+
+def verify_image_bytes(data: bytes) -> tuple[str, list[int]]:
+    if not data or len(data) > LIMIT:
+        raise ValueError("Image empty or exceeds 32 MB limit")
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            if im.format not in ("JPEG", "PNG", "WEBP"):
+                raise ValueError("Unsupported image format (use PNG, JPEG, or WEBP)")
+            size = [int(im.size[0]), int(im.size[1])]
+            im.verify()
+    except (UnidentifiedImageError, OSError) as exc:
+        raise ValueError("Invalid or corrupted image") from exc
+    return digest(data), size
 
 
 def cloud_config():
@@ -99,6 +116,27 @@ class Bucket:
                     self._cache_bytes -= len(evicted)
         return data
 
+    def put_image(self, data: bytes) -> tuple[str, list[int]]:
+        sha, size = verify_image_bytes(data)
+        try:
+            self.client.put_object(Bucket=self.name, Key="images/" + sha, Body=data)
+        except (ClientError, BotoCoreError, OSError):
+            raise HTTPException(503, "Kho lưu trữ tạm thời không khả dụng") from None
+        cache = getattr(self, "_image_cache", None)
+        lock = getattr(self, "_cache_lock", None)
+        limit = getattr(self, "_cache_limit", 0)
+        if cache is not None and lock is not None and 0 < len(data) <= limit:
+            with lock:
+                existing = cache.pop(sha, None)
+                if existing is not None:
+                    self._cache_bytes -= len(existing)
+                cache[sha] = data
+                self._cache_bytes += len(data)
+                while self._cache_bytes > limit and cache:
+                    _, evicted = cache.popitem(last=False)
+                    self._cache_bytes -= len(evicted)
+        return sha, size
+
     def publish(self, path):
         _, items = load_project(path)
         data = json.dumps(list(items.values()), sort_keys=True).encode()
@@ -117,3 +155,58 @@ class Bucket:
             Bucket=self.name, Key="projects/" + digest(data), Body=data
         )
         return digest(data)
+
+
+class LocalImageStore:
+    """Content-addressed local disk store for self-hosted / local mode."""
+
+    def __init__(self, root: Path, cache_limit: int = IMAGE_CACHE_BYTES):
+        self.root = root
+        self.images_dir = root / "images"
+        self.images_dir.mkdir(parents=True, exist_ok=True)
+        self._image_cache: OrderedDict[str, bytes] = OrderedDict()
+        self._cache_bytes = 0
+        self._cache_limit = max(0, cache_limit)
+        self._cache_lock = threading.Lock()
+
+    def put_image(self, data: bytes) -> tuple[str, list[int]]:
+        sha, size = verify_image_bytes(data)
+        target = self.images_dir / sha
+        if not target.exists():
+            tmp = self.images_dir / (sha + ".tmp")
+            tmp.write_bytes(data)
+            tmp.replace(target)
+        if self._cache_limit > 0 and len(data) <= self._cache_limit:
+            with self._cache_lock:
+                existing = self._image_cache.pop(sha, None)
+                if existing is not None:
+                    self._cache_bytes -= len(existing)
+                self._image_cache[sha] = data
+                self._cache_bytes += len(data)
+                while self._cache_bytes > self._cache_limit and self._image_cache:
+                    _, evicted = self._image_cache.popitem(last=False)
+                    self._cache_bytes -= len(evicted)
+        return sha, size
+
+    def image(self, sha: str) -> bytes:
+        if not re.fullmatch(r"[a-f0-9]{64}", sha):
+            raise HTTPException(400, "Invalid image hash")
+        with self._cache_lock:
+            hit = self._image_cache.get(sha)
+            if hit is not None:
+                self._image_cache.move_to_end(sha)
+                return hit
+        target = self.images_dir / sha
+        if not target.exists():
+            raise HTTPException(404, "Không tìm thấy ảnh")
+        data = target.read_bytes()
+        if digest(data) != sha:
+            raise HTTPException(502, "Dữ liệu không toàn vẹn")
+        if self._cache_limit > 0 and len(data) <= self._cache_limit:
+            with self._cache_lock:
+                self._image_cache[sha] = data
+                self._cache_bytes += len(data)
+                while self._cache_bytes > self._cache_limit and self._image_cache:
+                    _, evicted = self._image_cache.popitem(last=False)
+                    self._cache_bytes -= len(evicted)
+        return data

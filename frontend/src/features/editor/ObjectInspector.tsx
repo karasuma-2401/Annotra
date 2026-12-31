@@ -43,6 +43,15 @@ export function ObjectInspector({
 }: ObjectInspectorProps) {
   const { t } = useLocale();
   const o = draft.boxes.find((b) => b.id === selectedId);
+  const isLegacy = task.is_legacy !== false;
+  const classColorMap = new Map<string, string>(
+    (task.schema?.classes ?? []).map((c) => [c.name, c.color]),
+  );
+  const colorFor = (name: string, idx?: number) =>
+    classColorMap.get(name) ||
+    colors[(idx ?? Math.max(0, task.classes.indexOf(name))) % colors.length] ||
+    "#eceff4";
+  const objAttrs = task.schema?.object_attributes ?? [];
 
   const classCounts = new Map<string, number>();
   for (const b of draft.boxes) {
@@ -86,7 +95,7 @@ export function ObjectInspector({
         {task.classes.map((c, i) => {
           const count = classCounts.get(c) ?? 0;
           const hidden = hiddenClasses.has(c);
-          const color = colors[i] || "#eceff4";
+          const color = colorFor(c, i);
           return (
             <div
               key={c}
@@ -134,9 +143,22 @@ export function ObjectInspector({
               .length + 1;
           const missingAttrs =
             b.decision !== "rejected" &&
-            (!b.valid ||
-              !b.occ ||
-              (b.side === "after" && b.valid !== "false" && !b.new));
+            (isLegacy
+              ? !b.valid ||
+                !b.occ ||
+                (b.side === "after" && b.valid !== "false" && !b.new)
+              : objAttrs.some((attr) => {
+                  if (!attr.required) return false;
+                  if (
+                    attr.applies_to_side !== "all" &&
+                    b.side !== attr.applies_to_side
+                  )
+                    return false;
+                  const val = b.attrs?.[attr.key];
+                  return attr.type === "boolean"
+                    ? typeof val !== "boolean"
+                    : !String(val ?? "").trim();
+                }));
           return (
             <button
               type="button"
@@ -155,9 +177,7 @@ export function ObjectInspector({
                 className="object-tag"
                 style={{
                   backgroundColor:
-                    b.valid === "ambiguous"
-                      ? "#cfd5df"
-                      : colors[task.classes.indexOf(b.cls)] || "#cfd5df",
+                    b.valid === "ambiguous" ? "#cfd5df" : colorFor(b.cls),
                 }}
               >
                 {sidePrefix}
@@ -217,60 +237,118 @@ export function ObjectInspector({
                     (v) => v && onPatch({ cls: v }),
                   )}
 
-                  {field(
-                    t("validField"),
-                    o.valid,
-                    ["true", "false", "ambiguous"],
-                    (valid) => onPatch({ valid }),
-                    [t("validTrue"), t("validFalse"), t("validAmbiguous")],
-                  )}
+                  {isLegacy ? (
+                    <>
+                      {field(
+                        t("validField"),
+                        o.valid,
+                        ["true", "false", "ambiguous"],
+                        (valid) => onPatch({ valid }),
+                        [t("validTrue"), t("validFalse"), t("validAmbiguous")],
+                      )}
 
-                  {o.side === "after" &&
-                    field(
-                      t("originField"),
-                      o.new,
-                      ["true", "false", "ambiguous"],
-                      (v) => onPatch({ new: v }),
-                      [
-                        t("originNew"),
-                        t("originExisting"),
-                        t("originAmbiguous"),
-                      ],
-                    )}
+                      {o.side === "after" &&
+                        field(
+                          t("originField"),
+                          o.new,
+                          ["true", "false", "ambiguous"],
+                          (v) => onPatch({ new: v }),
+                          [
+                            t("originNew"),
+                            t("originExisting"),
+                            t("originAmbiguous"),
+                          ],
+                        )}
 
-                  {o.side === "after" &&
-                    o.new === "false" &&
-                    field(
-                      t("matchBeforeField"),
-                      o.match,
-                      draft.boxes
-                        .filter(
-                          (b) =>
-                            b.side === "before" &&
-                            b.valid === "true" &&
-                            b.cls === o.cls &&
-                            b.decision !== "rejected",
-                        )
-                        .map((b) => b.id),
-                      (match) => onPatch({ match }),
-                      draft.boxes
-                        .filter(
-                          (b) =>
-                            b.side === "before" && b.decision !== "rejected",
-                        )
-                        .map((b, i) => ({ b, i }))
-                        .filter(
-                          ({ b }) => b.valid === "true" && b.cls === o.cls,
-                        )
-                        .map(({ i }) => "B" + (i + 1)),
-                    )}
+                      {o.side === "after" &&
+                        o.new === "false" &&
+                        field(
+                          t("matchBeforeField"),
+                          o.match,
+                          draft.boxes
+                            .filter(
+                              (b) =>
+                                b.side === "before" &&
+                                b.valid === "true" &&
+                                b.cls === o.cls &&
+                                b.decision !== "rejected",
+                            )
+                            .map((b) => b.id),
+                          (match) => onPatch({ match }),
+                          draft.boxes
+                            .filter(
+                              (b) =>
+                                b.side === "before" &&
+                                b.decision !== "rejected",
+                            )
+                            .map((b, i) => ({ b, i }))
+                            .filter(
+                              ({ b }) => b.valid === "true" && b.cls === o.cls,
+                            )
+                            .map(({ i }) => "B" + (i + 1)),
+                        )}
 
-                  {field(
-                    t("occlusionField"),
-                    o.occ,
-                    ["none", "partial", "heavy"],
-                    (occ) => onPatch({ occ }),
-                    [t("occNone"), t("occPartial"), t("occHeavy")],
+                      {field(
+                        t("occlusionField"),
+                        o.occ,
+                        ["none", "partial", "heavy"],
+                        (occ) => onPatch({ occ }),
+                        [t("occNone"), t("occPartial"), t("occHeavy")],
+                      )}
+                    </>
+                  ) : (
+                    objAttrs
+                      .filter(
+                        (attr) =>
+                          attr.applies_to_side === "all" ||
+                          attr.applies_to_side === o.side,
+                      )
+                      .map((attr) => {
+                        const val = o.attrs?.[attr.key];
+                        const setAttr = (nextVal: string | boolean) =>
+                          onPatch({
+                            attrs: { ...(o.attrs ?? {}), [attr.key]: nextVal },
+                          });
+                        if (attr.type === "boolean") {
+                          return (
+                            <label className="check-row" key={attr.key}>
+                              <input
+                                type="checkbox"
+                                checked={!!val}
+                                onChange={(e) => setAttr(e.target.checked)}
+                              />
+                              <span>
+                                {attr.label}
+                                {attr.required ? " *" : ""}
+                              </span>
+                            </label>
+                          );
+                        }
+                        if (attr.type === "text") {
+                          return (
+                            <label className="field" key={attr.key}>
+                              <span>
+                                {attr.label}
+                                {attr.required ? " *" : ""}
+                              </span>
+                              <input
+                                value={typeof val === "string" ? val : ""}
+                                onChange={(e) => setAttr(e.target.value)}
+                              />
+                            </label>
+                          );
+                        }
+                        return (
+                          <React.Fragment key={attr.key}>
+                            {field(
+                              attr.label + (attr.required ? " *" : ""),
+                              typeof val === "string" ? val : "",
+                              attr.options,
+                              (v) => setAttr(v),
+                            )}
+                          </React.Fragment>
+                        );
+                      })
                   )}
 
                   <input

@@ -18,6 +18,7 @@ export type Box = {
   match: string;
   occ: string;
   notes: string;
+  attrs?: Record<string, string | boolean>;
 };
 
 export const colors = ["#f0b429", "#2ec4b6", "#a78bfa", "#f46873", "#4ea8de"];
@@ -45,6 +46,8 @@ type Props = {
   diffById?: Record<string, { kind: BoxDiffKind; before?: Box }>;
   removedBoxes?: Box[];
   classes: string[];
+  classColors?: Record<string, string>;
+  disableDrawing?: boolean;
   grid: boolean;
   show: boolean;
   focus: boolean;
@@ -93,7 +96,9 @@ export function Viewer(p: Props) {
     let kind = el.dataset.kind || "move";
     if (e.button === 1 || p.mode === "pan" || p.spacePan || e.shiftKey)
       kind = "pan";
-    else if (a < 0 || a > w || b < 0 || b > h) return;
+    else if (p.disableDrawing) {
+      kind = "pan";
+    } else if (a < 0 || a > w || b < 0 || b > h) return;
     else if (p.mode === "draw") {
       kind = "draw";
       id = "";
@@ -330,7 +335,9 @@ export function Viewer(p: Props) {
               const baseColor =
                 o.valid === "ambiguous"
                   ? "#cfd5df"
-                  : colors[p.classes.indexOf(o.cls)] || "#eceff4";
+                  : p.classColors?.[o.cls] ||
+                    colors[p.classes.indexOf(o.cls) % colors.length] ||
+                    "#eceff4";
               const color =
                 diffInfo?.kind === "added"
                   ? "#22c55e"

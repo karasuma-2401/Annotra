@@ -1,8 +1,20 @@
-import { identity, request, logout } from "../shared/session";
+import {
+  identity,
+  request,
+  logout,
+  getActiveProject,
+  setActiveProject,
+} from "../shared/session";
 
 import { useState, useRef, useEffect } from "react";
 
 import { type Job } from "../features/editor/types";
+
+import { clearImageCache } from "../features/editor/imageCache";
+
+import { ProjectSwitcher } from "../features/projects/ProjectHub";
+
+import { type ProjectSummary } from "../features/projects/types";
 
 import { readPanelPrefs, writePanelPrefs } from "../features/workspace/panels";
 
@@ -41,6 +53,7 @@ export function App() {
   const { t } = useLocale();
   const actor = identity.name;
   const [tasks, list] = useState<Job[]>([]);
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [current, open] = useState("");
   const [project, change] = useState("");
   const [error, fail] = useState("");
@@ -114,7 +127,40 @@ export function App() {
     return r.tasks as Job[];
   }
 
+  async function loadProjects() {
+    try {
+      const listRes: ProjectSummary[] = await request("projects", undefined, {
+        project: "",
+      });
+      setProjects(listRes);
+      const saved = getActiveProject();
+      if (saved && !listRes.some((p) => p.id === saved)) {
+        setActiveProject("");
+      }
+    } catch {
+      // Fall back to default project if unavailable
+    }
+  }
+
+  async function switchProject(nextId: string) {
+    if (nextId === project) return;
+    if (!(await flush.current())) return;
+    setActiveProject(nextId);
+    clearImageCache();
+    open("");
+    setLoading(true);
+    try {
+      const t = await refresh();
+      open(t.find((j) => j.state !== "done")?.id || t[0]?.id || "");
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
   useEffect(() => {
+    void loadProjects();
     refresh()
       .then((t) =>
         open(t.find((j) => j.state !== "done")?.id || t[0]?.id || ""),
@@ -182,6 +228,14 @@ export function App() {
       <header className="app-header">
         <Brand />
         <span className="rp-divider" aria-hidden="true" />
+        {projects.length > 1 && (
+          <ProjectSwitcher
+            projects={projects}
+            activeId={project}
+            onChange={(id) => void switchProject(id)}
+            compact
+          />
+        )}
         <PersonalDashboard
           tasks={tasks}
           current={current}

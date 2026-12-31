@@ -24,6 +24,8 @@ import { ObjectInspector } from "./ObjectInspector";
 
 import { SampleSummary } from "./SampleSummary";
 
+import { ClassificationPanel } from "./ClassificationPanel";
+
 import { get, del, set } from "idb-keyval";
 
 import { download } from "../../shared/download";
@@ -586,18 +588,38 @@ export function Editor(p: Props) {
     )
       return;
     if (t && d) {
+      const isLegacy = t.is_legacy !== false;
+      const isClf = t.schema?.task_type === "classification";
       const hasPending = d.boxes.some((b) => b.decision === "pending");
       const activeList = d.boxes.filter((b) => b.decision !== "rejected");
-      const boxesReady = activeList.every(
-        (b) =>
-          !!b.cls && !!b.valid && !!b.occ && (b.side !== "after" || !!b.new),
-      );
+      const boxesReady =
+        isClf ||
+        (isLegacy
+          ? activeList.every(
+              (b) =>
+                !!b.cls &&
+                !!b.valid &&
+                !!b.occ &&
+                (b.side !== "after" || !!b.new),
+            )
+          : true);
       const isReal = !!t.sizes.real;
-      const summaryMissing =
-        !d.scanned ||
-        (isReal ? !d.view : !d.revealed || !d.status) ||
-        (t.step === "reviewed" && !d.reason.trim());
-      if (!hasPending && boxesReady && summaryMissing) {
+      const summaryMissingNow = isLegacy
+        ? !d.scanned ||
+          (isReal ? !d.view : !d.revealed || !d.status) ||
+          (t.step === "reviewed" && !d.reason.trim())
+        : (!!t.schema?.require_scan && !d.scanned) ||
+          (t.step === "reviewed" &&
+            !!t.schema?.require_step2_reason &&
+            !d.reason.trim()) ||
+          (t.schema?.sample_attributes ?? []).some((attr) => {
+            if (!attr.required) return false;
+            const val = d.attrs?.[attr.key];
+            return attr.type === "boolean"
+              ? typeof val !== "boolean"
+              : !String(val ?? "").trim();
+          });
+      if (!hasPending && boxesReady && summaryMissingNow) {
         if (!p.right) p.inspector();
         setInspTab("summary");
       }
@@ -730,6 +752,18 @@ export function Editor(p: Props) {
     setInspTab("objects");
   }
 
+  function toggleClassificationLabel(label: string) {
+    if (!d || !t || locked || busy || paused) return;
+    const currentLabels = d.labels ?? [];
+    const multi = !!t.schema?.multi_label;
+    const next = currentLabels.includes(label)
+      ? currentLabels.filter((x) => x !== label)
+      : multi
+        ? [...currentLabels, label]
+        : [label];
+    change({ ...d, labels: next });
+  }
+
   function remove() {
     if (o) removeBox(o);
   }
@@ -814,8 +848,12 @@ export function Editor(p: Props) {
       if (/^[1-9]$/.test(k)) {
         const pickedCls = t.classes[+k - 1];
         if (pickedCls) {
-          C(pickedCls);
-          if (o && mode === "select") patch({ cls: pickedCls });
+          if (t.schema?.task_type === "classification") {
+            toggleClassificationLabel(pickedCls);
+          } else {
+            C(pickedCls);
+            if (o && mode === "select") patch({ cls: pickedCls });
+          }
         }
       }
       if (k === "f" && t.sizes.before && t.sizes.after) {
@@ -873,6 +911,14 @@ export function Editor(p: Props) {
   const sides = orderSides(t.sizes);
   const real = !!t.sizes.real;
   const paired = !!(t.sizes.before && t.sizes.after);
+  const isLegacy = t.is_legacy !== false;
+  const isClassification = t.schema?.task_type === "classification";
+  const classColors = Object.fromEntries(
+    t.classes.map((name, i) => [
+      name,
+      t.schema?.classes?.[i]?.color || colors[i % colors.length] || "#eceff4",
+    ]),
+  );
   const taskNotice = (t.notice || "").trim();
   const hasUnsaved =
     !locked && (hasDirty || !!saving.current || saveIssue !== null);
@@ -892,10 +938,23 @@ export function Editor(p: Props) {
 
   const pending = d.boxes.filter((b) => b.decision === "pending").length;
   const activeBoxes = d.boxes.filter((b) => b.decision !== "rejected");
-  const completeBoxes = activeBoxes.filter(
-    (b) => !!b.cls && !!b.valid && !!b.occ && (b.side !== "after" || !!b.new),
-  ).length;
-  const conclusionReady = real ? !!d.view : d.revealed && !!d.status;
+  const completeBoxes = isLegacy
+    ? activeBoxes.filter(
+        (b) =>
+          !!b.cls && !!b.valid && !!b.occ && (b.side !== "after" || !!b.new),
+      ).length
+    : activeBoxes.length;
+  const conclusionReady = isLegacy
+    ? real
+      ? !!d.view
+      : d.revealed && !!d.status
+    : (t.schema?.sample_attributes ?? []).every((attr) => {
+        if (!attr.required) return true;
+        const val = d.attrs?.[attr.key];
+        return attr.type === "boolean"
+          ? typeof val === "boolean"
+          : !!String(val ?? "").trim();
+      });
   const shortcuts: { keys: string[]; label: string }[] = [
     { keys: ["V"], label: "Chế độ chọn khung" },
     { keys: ["B"], label: "Chế độ vẽ khung (bật hiện khung)" },
@@ -924,73 +983,120 @@ export function Editor(p: Props) {
     title: string;
     badge: string;
     detail: string;
-  }[] = [
-    {
-      done: pending === 0,
-      tone: pending === 0 ? "ok" : "warn",
-      title: "Duyệt khung gợi ý",
-      badge: pending === 0 ? "0 chờ" : `${pending} chờ`,
-      detail: "Giữ, chỉnh sửa hoặc loại hết khung trạng thái Chờ.",
-    },
-    {
-      done: activeBoxes.length > 0 && completeBoxes === activeBoxes.length,
-      tone:
-        activeBoxes.length === 0
-          ? "neutral"
-          : completeBoxes === activeBoxes.length
-            ? "ok"
-            : "warn",
-      title: "Thuộc tính khung giữ lại",
-      badge: activeBoxes.length
-        ? `${completeBoxes}/${activeBoxes.length}`
-        : "0 khung",
-      detail: real
-        ? "Kiểm tra Lớp, Đối tượng cứu hộ và Che khuất cho từng khung."
-        : "Kiểm tra Lớp, Đối tượng cứu hộ, Che khuất; với ảnh SAU chọn Nguồn gốc và Liên kết Before nếu Có sẵn.",
-    },
-    {
-      done: d.scanned,
-      tone: d.scanned ? "ok" : "warn",
-      title: "Rà soát toàn bộ ảnh",
-      badge: d.scanned ? "Đã đánh dấu" : "Chưa",
-      detail: real
-        ? 'Đánh dấu ô "Đã rà toàn bộ ảnh" trong mục Kết luận.'
-        : 'Đánh dấu ô "Đã rà toàn bộ hai ảnh" trong mục Kết luận.',
-    },
-    {
-      done: conclusionReady,
-      tone: conclusionReady ? "ok" : "warn",
-      title: "Hoàn tất mục Kết luận",
-      badge: conclusionReady
-        ? "Đã chọn"
-        : !real && !d.revealed
-          ? "Chưa mở"
-          : "Chưa chọn",
-      detail: real
-        ? 'Chọn mục "Góc nhìn" cho mẫu ảnh thật.'
-        : 'Nhấn "Xem yêu cầu & kết luận", đọc yêu cầu và chọn "Kết quả sinh".',
-    },
-    ...(t.step === "reviewed"
-      ? [
-          {
-            done: !!d.reason.trim(),
-            tone: d.reason.trim() ? ("ok" as const) : ("neutral" as const),
-            title: "Lý do chỉnh sửa bước 2",
-            badge: d.reason.trim() ? "Đã ghi" : "Khi sửa",
-            detail:
-              'Điền ô "Kết luận / lý do sửa bước 2" nếu có thay đổi so với bước 1.',
-          },
-        ]
-      : []),
-    {
-      done: !saveIssue,
-      tone: !saveIssue ? "ok" : "warn",
-      title: "Đồng bộ trước khi nộp",
-      badge: !saveIssue ? "Sẵn sàng" : "Cần xử lý",
-      detail:
-        'Kiểm tra thanh trạng thái không còn lỗi lưu hoặc xung đột phiên bản rồi nhấn "Nộp & tiếp".',
-    },
-  ];
+  }[] = isLegacy
+    ? [
+        {
+          done: pending === 0,
+          tone: pending === 0 ? "ok" : "warn",
+          title: "Duyệt khung gợi ý",
+          badge: pending === 0 ? "0 chờ" : `${pending} chờ`,
+          detail: "Giữ, chỉnh sửa hoặc loại hết khung trạng thái Chờ.",
+        },
+        {
+          done: activeBoxes.length > 0 && completeBoxes === activeBoxes.length,
+          tone:
+            activeBoxes.length === 0
+              ? "neutral"
+              : completeBoxes === activeBoxes.length
+                ? "ok"
+                : "warn",
+          title: "Thuộc tính khung giữ lại",
+          badge: activeBoxes.length
+            ? `${completeBoxes}/${activeBoxes.length}`
+            : "0 khung",
+          detail: real
+            ? "Kiểm tra Lớp, Đối tượng cứu hộ và Che khuất cho từng khung."
+            : "Kiểm tra Lớp, Đối tượng cứu hộ, Che khuất; với ảnh SAU chọn Nguồn gốc và Liên kết Before nếu Có sẵn.",
+        },
+        {
+          done: d.scanned,
+          tone: d.scanned ? "ok" : "warn",
+          title: "Rà soát toàn bộ ảnh",
+          badge: d.scanned ? "Đã đánh dấu" : "Chưa",
+          detail: real
+            ? 'Đánh dấu ô "Đã rà toàn bộ ảnh" trong mục Kết luận.'
+            : 'Đánh dấu ô "Đã rà toàn bộ hai ảnh" trong mục Kết luận.',
+        },
+        {
+          done: conclusionReady,
+          tone: conclusionReady ? "ok" : "warn",
+          title: "Hoàn tất mục Kết luận",
+          badge: conclusionReady
+            ? "Đã chọn"
+            : !real && !d.revealed
+              ? "Chưa mở"
+              : "Chưa chọn",
+          detail: real
+            ? 'Chọn mục "Góc nhìn" cho mẫu ảnh thật.'
+            : 'Nhấn "Xem yêu cầu & kết luận", đọc yêu cầu và chọn "Kết quả sinh".',
+        },
+        ...(t.step === "reviewed"
+          ? [
+              {
+                done: !!d.reason.trim(),
+                tone: d.reason.trim() ? ("ok" as const) : ("neutral" as const),
+                title: "Lý do chỉnh sửa bước 2",
+                badge: d.reason.trim() ? "Đã ghi" : "Khi sửa",
+                detail:
+                  'Điền ô "Kết luận / lý do sửa bước 2" nếu có thay đổi so với bước 1.',
+              },
+            ]
+          : []),
+        {
+          done: !saveIssue,
+          tone: !saveIssue ? "ok" : "warn",
+          title: "Đồng bộ trước khi nộp",
+          badge: !saveIssue ? "Sẵn sàng" : "Cần xử lý",
+          detail:
+            'Kiểm tra thanh trạng thái không còn lỗi lưu hoặc xung đột phiên bản rồi nhấn "Nộp & tiếp".',
+        },
+      ]
+    : [
+        ...(isClassification
+          ? [
+              {
+                done: (d.labels ?? []).length > 0,
+                tone:
+                  (d.labels ?? []).length > 0
+                    ? ("ok" as const)
+                    : ("warn" as const),
+                title: "Chọn nhãn phân loại",
+                badge: `${(d.labels ?? []).length} nhãn`,
+                detail: "Chọn ít nhất một nhãn phân loại cho ảnh hiện tại.",
+              },
+            ]
+          : [
+              {
+                done: pending === 0,
+                tone: pending === 0 ? ("ok" as const) : ("warn" as const),
+                title: "Đối tượng trên ảnh",
+                badge: `${activeBoxes.length} khung`,
+                detail: "Kiểm tra các khung đã vẽ và thuộc tính bắt buộc.",
+              },
+            ]),
+        ...(t.schema?.sample_attributes?.some((a) => a.required) ||
+        t.schema?.require_scan
+          ? [
+              {
+                done: conclusionReady && (!t.schema?.require_scan || d.scanned),
+                tone:
+                  conclusionReady && (!t.schema?.require_scan || d.scanned)
+                    ? ("ok" as const)
+                    : ("warn" as const),
+                title: "Thuộc tính cấp mẫu",
+                badge: conclusionReady ? "Đủ" : "Thiếu",
+                detail: "Điền đủ các trường bắt buộc trong tab Tổng kết.",
+              },
+            ]
+          : []),
+        {
+          done: !saveIssue,
+          tone: !saveIssue ? ("ok" as const) : ("warn" as const),
+          title: "Đồng bộ trước khi nộp",
+          badge: !saveIssue ? "Sẵn sàng" : "Cần xử lý",
+          detail: "Đảm bảo không còn lỗi đồng bộ trước khi nộp mẫu.",
+        },
+      ];
   const timerText =
     Math.floor(seconds / 60) +
     ":" +
@@ -998,10 +1104,15 @@ export function Editor(p: Props) {
   const checklistDone = checklist.filter((item) => item.done).length;
   const checklistTotal = checklist.length;
   const checklistAllDone = checklistDone === checklistTotal;
-  const summaryMissing =
-    !d.scanned ||
-    !conclusionReady ||
-    (t.step === "reviewed" && !d.reason.trim());
+  const summaryMissing = isLegacy
+    ? !d.scanned ||
+      !conclusionReady ||
+      (t.step === "reviewed" && !d.reason.trim())
+    : (!!t.schema?.require_scan && !d.scanned) ||
+      !conclusionReady ||
+      (t.step === "reviewed" &&
+        !!t.schema?.require_step2_reason &&
+        !d.reason.trim());
   const zoomPercent = Math.round((cam[focus || sides[0]] || base).z * 100);
   const diffChanges =
     step1Diff.counts.added +
@@ -1348,108 +1459,129 @@ export function Editor(p: Props) {
         )}
 
         <div className="canvas-shell">
-          <nav className="tool-rail" aria-label="Công cụ vẽ và lớp">
-            <div className="rail-group">
-              {(["select", "draw", "pan"] as const).map((m, i) => (
-                <Tool
-                  key={m}
-                  label={[tr("toolSelect"), tr("toolDraw"), tr("toolPan")][i]}
-                  shortcut={["V", "B", "Space"][i]}
-                  icon={[<MousePointer2 />, <SquareDashed />, <Hand />][i]}
-                  active={mode === m}
-                  click={() => {
-                    modeSet(m);
-                    if (m === "draw") {
-                      H(true);
-                      S("");
-                    }
-                  }}
-                />
-              ))}
-            </div>
+          {(!isClassification || paired) && (
+            <nav className="tool-rail" aria-label="Công cụ vẽ và lớp">
+              {!isClassification && (
+                <>
+                  <div className="rail-group">
+                    {(["select", "draw", "pan"] as const).map((m, i) => (
+                      <Tool
+                        key={m}
+                        label={
+                          [tr("toolSelect"), tr("toolDraw"), tr("toolPan")][i]
+                        }
+                        shortcut={["V", "B", "Space"][i]}
+                        icon={
+                          [<MousePointer2 />, <SquareDashed />, <Hand />][i]
+                        }
+                        active={mode === m}
+                        click={() => {
+                          modeSet(m);
+                          if (m === "draw") {
+                            H(true);
+                            S("");
+                          }
+                        }}
+                      />
+                    ))}
+                  </div>
 
-            <span className="rail-sep" aria-hidden="true" />
-
-            <div className="rail-group">
-              <Tool
-                icon={<Focus />}
-                active={focusDim}
-                label={focusDim ? tr("focusOff") : tr("focusOn")}
-                shortcut="D"
-                click={() => setFocusDim((v) => !v)}
-              />
-              <Tool
-                icon={<Grid3X3 />}
-                active={grid}
-                label={grid ? tr("gridOff") : tr("gridOn")}
-                shortcut="G"
-                click={() => G(!grid)}
-              />
-              <Tool
-                icon={<Eye />}
-                active={show}
-                label={show ? tr("boxesHide") : tr("boxesShow")}
-                shortcut="H"
-                click={() => H(!show)}
-              />
-              {paired && (
-                <Tool
-                  icon={<Link2 />}
-                  active={sync}
-                  label={sync ? tr("syncOff") : tr("syncOn")}
-                  click={() => {
-                    if (!sync) {
-                      V(
-                        Object.fromEntries(
-                          sides.map((s) => [s, cam[focus || sides[0]] || base]),
-                        ),
-                      );
-                    }
-                    Y(!sync);
-                  }}
-                />
+                  <span className="rail-sep" aria-hidden="true" />
+                </>
               )}
-            </div>
 
-            <span className="rail-sep" aria-hidden="true" />
+              <div className="rail-group">
+                {!isClassification && (
+                  <>
+                    <Tool
+                      icon={<Focus />}
+                      active={focusDim}
+                      label={focusDim ? tr("focusOff") : tr("focusOn")}
+                      shortcut="D"
+                      click={() => setFocusDim((v) => !v)}
+                    />
+                    <Tool
+                      icon={<Grid3X3 />}
+                      active={grid}
+                      label={grid ? tr("gridOff") : tr("gridOn")}
+                      shortcut="G"
+                      click={() => G(!grid)}
+                    />
+                    <Tool
+                      icon={<Eye />}
+                      active={show}
+                      label={show ? tr("boxesHide") : tr("boxesShow")}
+                      shortcut="H"
+                      click={() => H(!show)}
+                    />
+                  </>
+                )}
+                {paired && (
+                  <Tool
+                    icon={<Link2 />}
+                    active={sync}
+                    label={sync ? tr("syncOff") : tr("syncOn")}
+                    click={() => {
+                      if (!sync) {
+                        V(
+                          Object.fromEntries(
+                            sides.map((s) => [
+                              s,
+                              cam[focus || sides[0]] || base,
+                            ]),
+                          ),
+                        );
+                      }
+                      Y(!sync);
+                    }}
+                  />
+                )}
+              </div>
 
-            <div
-              className="rail-classes"
-              role="group"
-              aria-label={tr("classesAria")}
-            >
-              {t.classes.map((c, i) => {
-                const isHidden = hiddenClasses.has(c);
-                return (
-                  <Tooltip key={c} content={`${i + 1} · ${c}`}>
-                    <button
-                      type="button"
-                      className={
-                        "rail-class-btn" +
-                        (cls === c ? " chosen" : "") +
-                        (isHidden ? " is-hidden" : "")
-                      }
-                      style={
-                        {
-                          "--cls-color": colors[i] || "#eceff4",
-                        } as React.CSSProperties
-                      }
-                      aria-label={`${i + 1} ${c}`}
-                      onClick={() => {
-                        C(c);
-                        modeSet("draw");
-                        H(true);
-                        S("");
-                      }}
-                    >
-                      <span className="rail-swatch" aria-hidden="true" />
-                      <span className="rail-key">{i + 1}</span>
-                    </button>
-                  </Tooltip>
-                );
-              })}
-            </div>
-          </nav>
+              {!isClassification && (
+                <>
+                  <span className="rail-sep" aria-hidden="true" />
+
+                  <div
+                    className="rail-classes"
+                    role="group"
+                    aria-label={tr("classesAria")}
+                  >
+                    {t.classes.map((c, i) => {
+                      const isHidden = hiddenClasses.has(c);
+                      return (
+                        <Tooltip key={c} content={`${i + 1} · ${c}`}>
+                          <button
+                            type="button"
+                            className={
+                              "rail-class-btn" +
+                              (cls === c ? " chosen" : "") +
+                              (isHidden ? " is-hidden" : "")
+                            }
+                            style={
+                              {
+                                "--cls-color": classColors[c] || "#eceff4",
+                              } as React.CSSProperties
+                            }
+                            aria-label={`${i + 1} ${c}`}
+                            onClick={() => {
+                              C(c);
+                              modeSet("draw");
+                              H(true);
+                              S("");
+                            }}
+                          >
+                            <span className="rail-swatch" aria-hidden="true" />
+                            <span className="rail-key">{i + 1}</span>
+                          </button>
+                        </Tooltip>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </nav>
+          )}
 
           <div className="stage">
             {paused ? (
@@ -1473,9 +1605,13 @@ export function Editor(p: Props) {
                     name={side}
                     url={urls[side]}
                     size={t.sizes[side]}
-                    boxes={d.boxes.filter(
-                      (b) => b.side === side && b.decision !== "rejected",
-                    )}
+                    boxes={
+                      isClassification
+                        ? []
+                        : d.boxes.filter(
+                            (b) => b.side === side && b.decision !== "rejected",
+                          )
+                    }
                     selected={sel}
                     hovered={hoveredId}
                     focusDim={focusDim}
@@ -1486,13 +1622,15 @@ export function Editor(p: Props) {
                       (b) => b.side === side,
                     )}
                     classes={t.classes}
+                    classColors={classColors}
+                    disableDrawing={isClassification}
                     grid={grid}
                     show={show}
                     focus={!!focus}
                     expand={() => Z(focus ? "" : side)}
                     cam={cam[side] || base}
                     view={(v) => view(side, v)}
-                    mode={mode}
+                    mode={isClassification ? "pan" : mode}
                     spacePan={spacePan}
                     pick={(id) => {
                       S(id);
@@ -1719,13 +1857,17 @@ export function Editor(p: Props) {
               }
               onClick={() => setInspTab("objects")}
             >
-              <span>{tr("tabObjects")}</span>
+              <span>
+                {isClassification ? tr("classField") : tr("tabObjects")}
+              </span>
               <span
                 className={"insp-tab-badge" + (pending > 0 ? " is-warn" : "")}
               >
-                {pending > 0
-                  ? `${pending} ${tr("pendingCount")}`
-                  : activeBoxes.length}
+                {isClassification
+                  ? (d.labels ?? []).length
+                  : pending > 0
+                    ? `${pending} ${tr("pendingCount")}`
+                    : activeBoxes.length}
               </span>
             </button>
             <button
@@ -1745,36 +1887,45 @@ export function Editor(p: Props) {
           </div>
 
           {inspTab === "objects" ? (
-            <ObjectInspector
-              task={t}
-              draft={d}
-              selectedId={sel}
-              hoveredId={hoveredId}
-              activeClass={cls}
-              hiddenClasses={hiddenClasses}
-              frozen={frozen}
-              onSelect={(id, side) => {
-                S(id);
-                modeSet("select");
-                if (focus) Z(side);
-              }}
-              onHover={setHoveredId}
-              onPickClass={(name) => {
-                C(name);
-                modeSet("draw");
-                H(true);
-                S("");
-              }}
-              onToggleClassVisibility={toggleClassVisibility}
-              onAcceptProposal={() => {
-                if (o) acceptBox(o);
-              }}
-              onDuplicate={() => {
-                if (o) edit(o.side, "", o.xy);
-              }}
-              onRemove={remove}
-              onPatch={patch}
-            />
+            isClassification ? (
+              <ClassificationPanel
+                task={t}
+                draft={d}
+                frozen={frozen}
+                onToggleLabel={toggleClassificationLabel}
+              />
+            ) : (
+              <ObjectInspector
+                task={t}
+                draft={d}
+                selectedId={sel}
+                hoveredId={hoveredId}
+                activeClass={cls}
+                hiddenClasses={hiddenClasses}
+                frozen={frozen}
+                onSelect={(id, side) => {
+                  S(id);
+                  modeSet("select");
+                  if (focus) Z(side);
+                }}
+                onHover={setHoveredId}
+                onPickClass={(name) => {
+                  C(name);
+                  modeSet("draw");
+                  H(true);
+                  S("");
+                }}
+                onToggleClassVisibility={toggleClassVisibility}
+                onAcceptProposal={() => {
+                  if (o) acceptBox(o);
+                }}
+                onDuplicate={() => {
+                  if (o) edit(o.side, "", o.xy);
+                }}
+                onRemove={remove}
+                onPatch={patch}
+              />
+            )
           ) : (
             <SampleSummary
               task={t}

@@ -1,0 +1,1076 @@
+import { useState, useEffect, useRef } from "react";
+import {
+  FolderPlus,
+  Upload,
+  Layers,
+  X,
+  Plus,
+  Trash2,
+  Check,
+  ArrowRight,
+  ArrowLeft,
+  Loader2,
+  AlertCircle,
+  CheckCircle2,
+  FileArchive,
+  Box as BoxIcon,
+  Tag,
+  Columns2,
+  ShieldCheck,
+} from "lucide-react";
+import { request, uploadProjectFiles } from "../../shared/session";
+import { useLocale } from "../../shared/i18n";
+import {
+  type AttributeDef,
+  type ClassDef,
+  type ProjectSchema,
+  type ProjectSummary,
+  type ProjectTemplate,
+  type UploadResult,
+  type WorkflowType,
+} from "./types";
+
+const PALETTE = [
+  "#f0b429",
+  "#2ec4b6",
+  "#a78bfa",
+  "#f46873",
+  "#4ea8de",
+  "#34d399",
+  "#fb923c",
+  "#ec4899",
+];
+
+function templateIcon(id: ProjectTemplate["id"]) {
+  if (id === "image_classification")
+    return <Tag size={18} aria-hidden="true" />;
+  if (id === "pair_change_detection")
+    return <Columns2 size={18} aria-hidden="true" />;
+  if (id === "rescuepair_audit")
+    return <ShieldCheck size={18} aria-hidden="true" />;
+  return <BoxIcon size={18} aria-hidden="true" />;
+}
+
+export function ProjectSwitcher({
+  projects,
+  activeId,
+  onChange,
+  compact = false,
+}: {
+  projects: ProjectSummary[];
+  activeId: string;
+  onChange: (projectId: string) => void;
+  compact?: boolean;
+}) {
+  const { lang } = useLocale();
+  if (!projects.length) return null;
+  return (
+    <div className={"proj-switcher" + (compact ? " is-compact" : "")}>
+      <Layers size={13} className="proj-switcher-icon" aria-hidden="true" />
+      <select
+        aria-label={lang === "en" ? "Active project" : "Dự án hiện tại"}
+        className="proj-switcher-select"
+        value={activeId}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        {projects.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name} ({p.completed_count}/{p.sample_count})
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+export function UploadDatasetModal({
+  project,
+  open,
+  onClose,
+  onUploaded,
+}: {
+  project: ProjectSummary | null;
+  open: boolean;
+  onClose: () => void;
+  onUploaded: (result: UploadResult) => void;
+}) {
+  const { lang } = useLocale();
+  const [files, setFiles] = useState<File[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [result, setResult] = useState<UploadResult | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setFiles([]);
+      setError("");
+      setResult(null);
+      setBusy(false);
+    }
+  }, [open, project?.id]);
+
+  if (!open || !project) return null;
+
+  const isPair = project.schema?.image_layout === "pair";
+
+  function appendFiles(list: FileList | null) {
+    if (!list) return;
+    const incoming = Array.from(list);
+    setFiles((prev) => [...prev, ...incoming]);
+    setError("");
+    setResult(null);
+  }
+
+  async function submitUpload() {
+    if (!project || !files.length || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res: UploadResult = await uploadProjectFiles(project.id, files);
+      setResult(res);
+      setFiles([]);
+      onUploaded(res);
+    } catch (err) {
+      setError((err as Error).message || "Upload failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div
+      className="proj-backdrop"
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) onClose();
+      }}
+    >
+      <div
+        className="proj-dialog is-narrow"
+        role="dialog"
+        aria-modal="true"
+        aria-label={lang === "en" ? "Upload dataset" : "Tải lên dữ liệu"}
+      >
+        <header className="proj-dialog-head">
+          <div>
+            <h3>
+              <Upload size={16} aria-hidden="true" />
+              <span>
+                {lang === "en" ? "Upload dataset" : "Tải lên dữ liệu"} ·{" "}
+                {project.name}
+              </span>
+            </h3>
+            <small>
+              {isPair
+                ? lang === "en"
+                  ? "Drop PNG/JPEG/WEBP images or a .zip archive. Pair files as name_before.png & name_after.png (or before/ and after/ folders)."
+                  : "Kéo thả ảnh PNG/JPEG/WEBP hoặc file .zip. Đặt tên cặp dạng ten_before.png & ten_after.png (hoặc thư mục before/ và after/)."
+                : lang === "en"
+                  ? "Drop PNG/JPEG/WEBP images or a .zip archive (up to 500 images per batch)."
+                  : "Kéo thả nhiều ảnh PNG/JPEG/WEBP hoặc file .zip (tối đa 500 ảnh/lần)."}
+            </small>
+          </div>
+          <button
+            type="button"
+            className="proj-icon-btn"
+            aria-label={lang === "en" ? "Close" : "Đóng"}
+            disabled={busy}
+            onClick={onClose}
+          >
+            <X size={16} />
+          </button>
+        </header>
+
+        <div className="proj-dialog-body">
+          <div
+            className={"proj-dropzone" + (dragOver ? " is-over" : "")}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragOver(true);
+            }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragOver(false);
+              appendFiles(e.dataTransfer.files);
+            }}
+            onClick={() => inputRef.current?.click()}
+          >
+            <input
+              ref={inputRef}
+              type="file"
+              multiple
+              accept=".png,.jpg,.jpeg,.webp,.zip,image/png,image/jpeg,image/webp,application/zip"
+              style={{ display: "none" }}
+              onChange={(e) => {
+                appendFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            <FileArchive size={26} aria-hidden="true" />
+            <strong>
+              {lang === "en"
+                ? "Click to choose images / ZIP or drag & drop here"
+                : "Bấm để chọn ảnh / file ZIP hoặc kéo thả vào đây"}
+            </strong>
+            <span>PNG · JPEG · WEBP · ZIP</span>
+          </div>
+
+          {files.length > 0 && (
+            <div className="proj-file-summary">
+              <span>
+                {lang === "en"
+                  ? `Selected ${files.length} file(s)`
+                  : `Đã chọn ${files.length} tệp`}
+              </span>
+              <button
+                type="button"
+                className="proj-text-btn"
+                disabled={busy}
+                onClick={() => setFiles([])}
+              >
+                {lang === "en" ? "Clear" : "Xóa chọn"}
+              </button>
+            </div>
+          )}
+
+          {error && (
+            <div className="proj-alert is-error" role="alert">
+              <AlertCircle size={15} aria-hidden="true" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {result && (
+            <div className="proj-alert is-ok" role="status">
+              <CheckCircle2 size={15} aria-hidden="true" />
+              <div>
+                <strong>
+                  {lang === "en"
+                    ? `Added ${result.added} sample(s) (total: ${result.total}).`
+                    : `Đã thêm ${result.added} mẫu (tổng dự án: ${result.total}).`}
+                </strong>
+                {result.unpaired.length > 0 && (
+                  <div className="proj-alert-sub">
+                    {lang === "en" ? "Unpaired files: " : "Tệp chưa ghép cặp: "}
+                    {result.unpaired.slice(0, 6).join(", ")}
+                    {result.unpaired.length > 6 ? "…" : ""}
+                  </div>
+                )}
+                {result.skipped.length > 0 && (
+                  <div className="proj-alert-sub">
+                    {lang === "en" ? "Skipped: " : "Bỏ qua: "}
+                    {result.skipped.slice(0, 4).join("; ")}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <footer className="proj-dialog-foot">
+          <button
+            type="button"
+            className="proj-btn"
+            disabled={busy}
+            onClick={onClose}
+          >
+            {lang === "en" ? "Close" : "Đóng"}
+          </button>
+          <button
+            type="button"
+            className="proj-btn is-primary"
+            disabled={busy || !files.length}
+            onClick={() => void submitUpload()}
+          >
+            {busy ? (
+              <Loader2 size={14} className="rp-spin" />
+            ) : (
+              <Upload size={14} />
+            )}
+            <span>
+              {busy
+                ? lang === "en"
+                  ? "Uploading…"
+                  : "Đang tải lên…"
+                : lang === "en"
+                  ? "Upload files"
+                  : "Tải lên ngay"}
+            </span>
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+export function CreateProjectModal({
+  open,
+  onClose,
+  onCreated,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onCreated: (project: ProjectSummary) => void;
+}) {
+  const { lang } = useLocale();
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [templates, setTemplates] = useState<ProjectTemplate[]>([]);
+  const [selectedTpl, setSelectedTpl] =
+    useState<ProjectTemplate["id"]>("object_detection");
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [workflow, setWorkflow] = useState<WorkflowType>("single");
+  const [multiLabel, setMultiLabel] = useState(false);
+  const [classes, setClasses] = useState<ClassDef[]>([]);
+  const [objAttrs, setObjAttrs] = useState<AttributeDef[]>([]);
+  const [sampleAttrs, setSampleAttrs] = useState<AttributeDef[]>([]);
+  const [createdProject, setCreatedProject] = useState<ProjectSummary | null>(
+    null,
+  );
+  const [files, setFiles] = useState<File[]>([]);
+  const [uploadRes, setUploadRes] = useState<UploadResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setStep(1);
+    setName("");
+    setDescription("");
+    setCreatedProject(null);
+    setFiles([]);
+    setUploadRes(null);
+    setError("");
+    void request("templates")
+      .then((list: ProjectTemplate[]) => {
+        setTemplates(list);
+        const first =
+          list.find((item) => item.id === "object_detection") || list[0];
+        if (first) applyTemplate(first);
+      })
+      .catch((err) => setError((err as Error).message));
+  }, [open]);
+
+  function applyTemplate(tpl: ProjectTemplate) {
+    setSelectedTpl(tpl.id);
+    setWorkflow(tpl.default_workflow);
+    setMultiLabel(!!tpl.schema.multi_label);
+    setClasses(tpl.schema.classes.map((c) => ({ ...c })));
+    setObjAttrs(
+      tpl.schema.object_attributes.map((a) => ({
+        ...a,
+        options: [...a.options],
+      })),
+    );
+    setSampleAttrs(
+      tpl.schema.sample_attributes.map((a) => ({
+        ...a,
+        options: [...a.options],
+      })),
+    );
+  }
+
+  if (!open) return null;
+
+  const activeTemplate = templates.find((t) => t.id === selectedTpl);
+  const isClassification =
+    activeTemplate?.schema.task_type === "classification";
+  const isPair = activeTemplate?.schema.image_layout === "pair";
+
+  async function handleCreate() {
+    if (busy || !activeTemplate) return;
+    const cleanClasses = classes
+      .map((c) => ({ name: c.name.trim(), color: c.color }))
+      .filter((c) => c.name.length > 0);
+    if (!name.trim() || name.trim().length < 2) {
+      setError(
+        lang === "en"
+          ? "Project name must be at least 2 characters."
+          : "Tên dự án cần tối thiểu 2 ký tự.",
+      );
+      return;
+    }
+    if (!cleanClasses.length) {
+      setError(
+        lang === "en" ? "Add at least one class." : "Cần ít nhất một lớp nhãn.",
+      );
+      return;
+    }
+
+    const schema: ProjectSchema = {
+      ...activeTemplate.schema,
+      multi_label: multiLabel,
+      classes: cleanClasses,
+      object_attributes: objAttrs
+        .filter((a) => a.key.trim() && a.label.trim())
+        .map((a) => ({
+          ...a,
+          key: a.key.trim(),
+          label: a.label.trim(),
+          options: a.options.map((o) => o.trim()).filter(Boolean),
+        })),
+      sample_attributes: sampleAttrs
+        .filter((a) => a.key.trim() && a.label.trim())
+        .map((a) => ({
+          ...a,
+          key: a.key.trim(),
+          label: a.label.trim(),
+          options: a.options.map((o) => o.trim()).filter(Boolean),
+        })),
+    };
+
+    setBusy(true);
+    setError("");
+    try {
+      const created: ProjectSummary = await request("projects", {
+        name: name.trim(),
+        description: description.trim(),
+        template: selectedTpl,
+        workflow,
+        schema,
+      });
+      setCreatedProject(created);
+      setStep(3);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleUploadStep3() {
+    if (!createdProject || !files.length || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res: UploadResult = await uploadProjectFiles(
+        createdProject.id,
+        files,
+      );
+      setUploadRes(res);
+      setFiles([]);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function addAttr(target: "object" | "sample") {
+    const item: AttributeDef = {
+      key: `attr_${(target === "object" ? objAttrs.length : sampleAttrs.length) + 1}`,
+      label: lang === "en" ? "New attribute" : "Thuộc tính mới",
+      type: "select",
+      options: ["option_1", "option_2"],
+      required: false,
+      applies_to_side: "all",
+    };
+    if (target === "object") setObjAttrs((prev) => [...prev, item]);
+    else setSampleAttrs((prev) => [...prev, item]);
+  }
+
+  return (
+    <div
+      className="proj-backdrop"
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) {
+          if (createdProject) onCreated(createdProject);
+          else onClose();
+        }
+      }}
+    >
+      <div
+        className="proj-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label={lang === "en" ? "Create new project" : "Tạo dự án mới"}
+      >
+        <header className="proj-dialog-head">
+          <div>
+            <h3>
+              <FolderPlus size={16} aria-hidden="true" />
+              <span>
+                {lang === "en" ? "New annotation project" : "Tạo dự án mới"}
+              </span>
+            </h3>
+            <div className="proj-stepper">
+              {[
+                lang === "en" ? "1. Template & Workflow" : "1. Mẫu & Quy trình",
+                lang === "en"
+                  ? "2. Classes & Attributes"
+                  : "2. Lớp & Thuộc tính",
+                lang === "en" ? "3. Upload Dataset" : "3. Tải dữ liệu",
+              ].map((label, idx) => (
+                <span
+                  key={label}
+                  className={
+                    "proj-step-pill" +
+                    (step === idx + 1
+                      ? " is-current"
+                      : step > idx + 1
+                        ? " is-done"
+                        : "")
+                  }
+                >
+                  {label}
+                </span>
+              ))}
+            </div>
+          </div>
+          <button
+            type="button"
+            className="proj-icon-btn"
+            aria-label={lang === "en" ? "Close" : "Đóng"}
+            disabled={busy}
+            onClick={() => {
+              if (createdProject) onCreated(createdProject);
+              else onClose();
+            }}
+          >
+            <X size={16} />
+          </button>
+        </header>
+
+        <div className="proj-dialog-body">
+          {step === 1 && (
+            <div className="proj-step-content">
+              <div className="proj-field-row">
+                <label className="proj-field">
+                  <span>{lang === "en" ? "Project name" : "Tên dự án"} *</span>
+                  <input
+                    value={name}
+                    placeholder={
+                      lang === "en"
+                        ? "e.g. UAV Road Damage"
+                        : "VD: Nhận diện lỗi sản phẩm"
+                    }
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                </label>
+                <label className="proj-field">
+                  <span>{lang === "en" ? "Description" : "Mô tả ngắn"}</span>
+                  <input
+                    value={description}
+                    placeholder={
+                      lang === "en" ? "Optional summary" : "Tùy chọn"
+                    }
+                    onChange={(e) => setDescription(e.target.value)}
+                  />
+                </label>
+              </div>
+
+              <div className="proj-section-label">
+                {lang === "en" ? "Choose task template" : "Chọn mẫu bài toán"}
+              </div>
+              <div className="proj-template-grid">
+                {templates.map((tpl) => (
+                  <button
+                    type="button"
+                    key={tpl.id}
+                    className={
+                      "proj-template-card" +
+                      (selectedTpl === tpl.id ? " is-selected" : "")
+                    }
+                    onClick={() => applyTemplate(tpl)}
+                  >
+                    <div className="proj-template-top">
+                      {templateIcon(tpl.id)}
+                      <strong>
+                        {lang === "en" ? tpl.name_en : tpl.name_vi}
+                      </strong>
+                    </div>
+                    <p>
+                      {lang === "en" ? tpl.description_en : tpl.description_vi}
+                    </p>
+                  </button>
+                ))}
+              </div>
+
+              <div className="proj-section-label">
+                {lang === "en" ? "Annotation workflow" : "Quy trình gán nhãn"}
+              </div>
+              <div className="proj-workflow-row">
+                {(
+                  [
+                    [
+                      "single",
+                      lang === "en" ? "1-Step (Solo / Fast)" : "1 bước (Nhanh)",
+                      lang === "en"
+                        ? "1 person labels and finishes immediately."
+                        : "1 người gán xong là hoàn tất ngay.",
+                    ],
+                    [
+                      "two_step",
+                      lang === "en" ? "2-Step Review" : "2 bước (Gán & Duyệt)",
+                      lang === "en"
+                        ? "Annotator labels, Reviewer verifies or returns."
+                        : "Người 1 gán, Người 2 duyệt hoặc trả về sửa.",
+                    ],
+                    [
+                      "consensus",
+                      lang === "en"
+                        ? "Double-Blind Consensus"
+                        : "Độc lập (Consensus)",
+                      lang === "en"
+                        ? "2 people label blindly, Admin adjudicates."
+                        : "2 người gán độc lập, Admin đối chiếu chốt nhãn.",
+                    ],
+                  ] as const
+                ).map(([id, title, desc]) => (
+                  <button
+                    type="button"
+                    key={id}
+                    className={
+                      "proj-wf-card" + (workflow === id ? " is-selected" : "")
+                    }
+                    onClick={() => setWorkflow(id)}
+                  >
+                    <strong>{title}</strong>
+                    <small>{desc}</small>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {step === 2 && (
+            <div className="proj-step-content">
+              <div className="proj-section-head">
+                <span className="proj-section-label">
+                  {lang === "en" ? "Classes / Labels" : "Danh sách lớp nhãn"}
+                </span>
+                <button
+                  type="button"
+                  className="proj-btn is-sm"
+                  onClick={() =>
+                    setClasses((prev) => [
+                      ...prev,
+                      {
+                        name: `class_${prev.length + 1}`,
+                        color: PALETTE[prev.length % PALETTE.length],
+                      },
+                    ])
+                  }
+                >
+                  <Plus size={13} />
+                  <span>{lang === "en" ? "Add class" : "Thêm lớp"}</span>
+                </button>
+              </div>
+
+              {isClassification && (
+                <label className="proj-check-row">
+                  <input
+                    type="checkbox"
+                    checked={multiLabel}
+                    onChange={(e) => setMultiLabel(e.target.checked)}
+                  />
+                  <span>
+                    {lang === "en"
+                      ? "Allow selecting multiple labels per image (Multi-label)"
+                      : "Cho phép chọn nhiều nhãn trên cùng 1 ảnh (Đa nhãn)"}
+                  </span>
+                </label>
+              )}
+
+              <div className="proj-list-editor">
+                {classes.map((c, idx) => (
+                  <div key={idx} className="proj-class-row">
+                    <input
+                      type="color"
+                      aria-label="Color"
+                      value={c.color}
+                      onChange={(e) =>
+                        setClasses((prev) =>
+                          prev.map((item, i) =>
+                            i === idx
+                              ? { ...item, color: e.target.value }
+                              : item,
+                          ),
+                        )
+                      }
+                    />
+                    <input
+                      value={c.name}
+                      placeholder="class_name"
+                      onChange={(e) =>
+                        setClasses((prev) =>
+                          prev.map((item, i) =>
+                            i === idx
+                              ? { ...item, name: e.target.value }
+                              : item,
+                          ),
+                        )
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="proj-icon-btn"
+                      disabled={classes.length <= 1}
+                      aria-label={lang === "en" ? "Remove class" : "Xóa lớp"}
+                      onClick={() =>
+                        setClasses((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              {!isClassification && (
+                <>
+                  <div className="proj-section-head">
+                    <span className="proj-section-label">
+                      {lang === "en"
+                        ? "Object attributes (optional)"
+                        : "Thuộc tính từng đối tượng (tùy chọn)"}
+                    </span>
+                    <button
+                      type="button"
+                      className="proj-btn is-sm"
+                      onClick={() => addAttr("object")}
+                    >
+                      <Plus size={13} />
+                      <span>{lang === "en" ? "Add attribute" : "Thêm"}</span>
+                    </button>
+                  </div>
+                  <div className="proj-attr-list">
+                    {objAttrs.map((attr, idx) => (
+                      <div key={idx} className="proj-attr-row">
+                        <input
+                          value={attr.label}
+                          placeholder={lang === "en" ? "Label" : "Tên hiển thị"}
+                          onChange={(e) =>
+                            setObjAttrs((prev) =>
+                              prev.map((a, i) =>
+                                i === idx ? { ...a, label: e.target.value } : a,
+                              ),
+                            )
+                          }
+                        />
+                        <select
+                          value={attr.type}
+                          onChange={(e) =>
+                            setObjAttrs((prev) =>
+                              prev.map((a, i) =>
+                                i === idx
+                                  ? {
+                                      ...a,
+                                      type: e.target
+                                        .value as AttributeDef["type"],
+                                    }
+                                  : a,
+                              ),
+                            )
+                          }
+                        >
+                          <option value="select">Select</option>
+                          <option value="boolean">Boolean</option>
+                          <option value="text">Text</option>
+                        </select>
+                        {attr.type === "select" && (
+                          <input
+                            value={attr.options.join(", ")}
+                            placeholder="opt1, opt2"
+                            onChange={(e) =>
+                              setObjAttrs((prev) =>
+                                prev.map((a, i) =>
+                                  i === idx
+                                    ? {
+                                        ...a,
+                                        options: e.target.value.split(","),
+                                      }
+                                    : a,
+                                ),
+                              )
+                            }
+                          />
+                        )}
+                        <label className="proj-mini-check">
+                          <input
+                            type="checkbox"
+                            checked={attr.required}
+                            onChange={(e) =>
+                              setObjAttrs((prev) =>
+                                prev.map((a, i) =>
+                                  i === idx
+                                    ? { ...a, required: e.target.checked }
+                                    : a,
+                                ),
+                              )
+                            }
+                          />
+                          <span>{lang === "en" ? "Req" : "Bắt buộc"}</span>
+                        </label>
+                        <button
+                          type="button"
+                          className="proj-icon-btn"
+                          onClick={() =>
+                            setObjAttrs((prev) =>
+                              prev.filter((_, i) => i !== idx),
+                            )
+                          }
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              <div className="proj-section-head">
+                <span className="proj-section-label">
+                  {lang === "en"
+                    ? "Sample attributes (optional)"
+                    : "Thuộc tính cấp mẫu (tùy chọn)"}
+                </span>
+                <button
+                  type="button"
+                  className="proj-btn is-sm"
+                  onClick={() => addAttr("sample")}
+                >
+                  <Plus size={13} />
+                  <span>{lang === "en" ? "Add attribute" : "Thêm"}</span>
+                </button>
+              </div>
+              <div className="proj-attr-list">
+                {sampleAttrs.map((attr, idx) => (
+                  <div key={idx} className="proj-attr-row">
+                    <input
+                      value={attr.label}
+                      placeholder={lang === "en" ? "Label" : "Tên hiển thị"}
+                      onChange={(e) =>
+                        setSampleAttrs((prev) =>
+                          prev.map((a, i) =>
+                            i === idx ? { ...a, label: e.target.value } : a,
+                          ),
+                        )
+                      }
+                    />
+                    <select
+                      value={attr.type}
+                      onChange={(e) =>
+                        setSampleAttrs((prev) =>
+                          prev.map((a, i) =>
+                            i === idx
+                              ? {
+                                  ...a,
+                                  type: e.target.value as AttributeDef["type"],
+                                }
+                              : a,
+                          ),
+                        )
+                      }
+                    >
+                      <option value="select">Select</option>
+                      <option value="boolean">Boolean</option>
+                      <option value="text">Text</option>
+                    </select>
+                    {attr.type === "select" && (
+                      <input
+                        value={attr.options.join(", ")}
+                        placeholder="opt1, opt2"
+                        onChange={(e) =>
+                          setSampleAttrs((prev) =>
+                            prev.map((a, i) =>
+                              i === idx
+                                ? { ...a, options: e.target.value.split(",") }
+                                : a,
+                            ),
+                          )
+                        }
+                      />
+                    )}
+                    <label className="proj-mini-check">
+                      <input
+                        type="checkbox"
+                        checked={attr.required}
+                        onChange={(e) =>
+                          setSampleAttrs((prev) =>
+                            prev.map((a, i) =>
+                              i === idx
+                                ? { ...a, required: e.target.checked }
+                                : a,
+                            ),
+                          )
+                        }
+                      />
+                      <span>{lang === "en" ? "Req" : "Bắt buộc"}</span>
+                    </label>
+                    <button
+                      type="button"
+                      className="proj-icon-btn"
+                      onClick={() =>
+                        setSampleAttrs((prev) =>
+                          prev.filter((_, i) => i !== idx),
+                        )
+                      }
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {step === 3 && createdProject && (
+            <div className="proj-step-content">
+              <div className="proj-alert is-ok">
+                <CheckCircle2 size={15} aria-hidden="true" />
+                <span>
+                  {lang === "en"
+                    ? `Project "${createdProject.name}" created! Upload images or a .zip archive now (or skip and upload later).`
+                    : `Đã tạo dự án "${createdProject.name}"! Bạn có thể tải ảnh / file .zip ngay bây giờ hoặc để sau.`}
+                </span>
+              </div>
+
+              <div
+                className="proj-dropzone"
+                onClick={() => fileRef.current?.click()}
+              >
+                <input
+                  ref={fileRef}
+                  type="file"
+                  multiple
+                  accept=".png,.jpg,.jpeg,.webp,.zip,image/png,image/jpeg,image/webp,application/zip"
+                  style={{ display: "none" }}
+                  onChange={(e) => {
+                    const incoming = e.target.files
+                      ? Array.from(e.target.files)
+                      : [];
+                    if (incoming.length) {
+                      setFiles((prev) => [...prev, ...incoming]);
+                    }
+                    e.target.value = "";
+                  }}
+                />
+                <FileArchive size={24} aria-hidden="true" />
+                <strong>
+                  {lang === "en"
+                    ? "Select PNG/JPEG/WEBP images or .zip"
+                    : "Chọn ảnh PNG/JPEG/WEBP hoặc tệp .zip"}
+                </strong>
+                <span>
+                  {isPair
+                    ? lang === "en"
+                      ? "Auto-pairs *_before.* and *_after.*"
+                      : "Tự ghép cặp *_before.* và *_after.*"
+                    : "PNG · JPEG · WEBP · ZIP"}
+                </span>
+              </div>
+
+              {files.length > 0 && (
+                <div className="proj-file-summary">
+                  <span>
+                    {lang === "en"
+                      ? `Selected ${files.length} file(s)`
+                      : `Đã chọn ${files.length} tệp`}
+                  </span>
+                  <button
+                    type="button"
+                    className="proj-btn is-primary is-sm"
+                    disabled={busy}
+                    onClick={() => void handleUploadStep3()}
+                  >
+                    {busy ? (
+                      <Loader2 size={13} className="rp-spin" />
+                    ) : (
+                      <Upload size={13} />
+                    )}
+                    <span>{lang === "en" ? "Upload" : "Tải lên"}</span>
+                  </button>
+                </div>
+              )}
+
+              {uploadRes && (
+                <div className="proj-alert is-ok" role="status">
+                  <CheckCircle2 size={15} aria-hidden="true" />
+                  <span>
+                    {lang === "en"
+                      ? `Uploaded ${uploadRes.added} sample(s).`
+                      : `Đã tải lên ${uploadRes.added} mẫu thành công.`}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {error && (
+            <div className="proj-alert is-error" role="alert">
+              <AlertCircle size={15} aria-hidden="true" />
+              <span>{error}</span>
+            </div>
+          )}
+        </div>
+
+        <footer className="proj-dialog-foot">
+          {step === 1 && (
+            <>
+              <button type="button" className="proj-btn" onClick={onClose}>
+                {lang === "en" ? "Cancel" : "Hủy"}
+              </button>
+              <button
+                type="button"
+                className="proj-btn is-primary"
+                disabled={!name.trim() || name.trim().length < 2}
+                onClick={() => {
+                  setError("");
+                  setStep(2);
+                }}
+              >
+                <span>
+                  {lang === "en" ? "Next: Classes" : "Tiếp: Cấu hình lớp"}
+                </span>
+                <ArrowRight size={14} />
+              </button>
+            </>
+          )}
+          {step === 2 && (
+            <>
+              <button
+                type="button"
+                className="proj-btn"
+                disabled={busy}
+                onClick={() => setStep(1)}
+              >
+                <ArrowLeft size={14} />
+                <span>{lang === "en" ? "Back" : "Quay lại"}</span>
+              </button>
+              <button
+                type="button"
+                className="proj-btn is-primary"
+                disabled={busy}
+                onClick={() => void handleCreate()}
+              >
+                {busy ? (
+                  <Loader2 size={14} className="rp-spin" />
+                ) : (
+                  <Check size={14} />
+                )}
+                <span>{lang === "en" ? "Create project" : "Tạo dự án"}</span>
+              </button>
+            </>
+          )}
+          {step === 3 && createdProject && (
+            <button
+              type="button"
+              className="proj-btn is-primary"
+              disabled={busy}
+              onClick={() => onCreated(createdProject)}
+            >
+              <span>{lang === "en" ? "Open project" : "Mở dự án ngay"}</span>
+              <ArrowRight size={14} />
+            </button>
+          )}
+        </footer>
+      </div>
+    </div>
+  );
+}

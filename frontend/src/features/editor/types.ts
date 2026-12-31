@@ -2,8 +2,12 @@ import { type Box } from "./Viewer";
 
 import { type WorkspaceJob } from "../workspace/types";
 
+import { type ProjectSchema } from "../projects/types";
+
 export type Draft = {
   boxes: Box[];
+  labels?: string[];
+  attrs?: Record<string, string | boolean>;
   status: string;
   notes: string;
   reason: string;
@@ -20,6 +24,8 @@ export type Task = {
   id: string;
   step: string;
   ontology: string;
+  schema?: ProjectSchema;
+  is_legacy?: boolean;
   run: string;
   proposals: Box[];
   rev: number;

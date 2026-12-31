@@ -4,7 +4,7 @@ import time
 from pathlib import Path
 
 import sqlalchemy as sa
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -12,8 +12,15 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from backend.api.activity import register_activity, returned_tasks
 from backend.api.team import audit, jobs, register
 from backend.domain.model import Draft, check, classes, digest, load_project, render
+from backend.domain.schema import (
+    check_dynamic,
+    legacy_project_schema,
+    render_dynamic,
+    schema_class_names,
+)
 from backend.infrastructure.database import studio_engine
-from backend.infrastructure.storage import Bucket, cloud_config
+from backend.infrastructure.storage import Bucket, LocalImageStore, cloud_config
+from backend.services.projects import ProjectManager
 from backend.services.workflow import append_draft, current, notice, review_data, trail
 
 host = cloud_config()
@@ -24,6 +31,9 @@ app.add_middleware(
 )
 manifest = Path(os.getenv("STUDIO_MANIFEST", "private/fixture/manifest.json"))
 bucket = Bucket() if host else None
+upload_store = bucket or LocalImageStore(
+    Path(os.getenv("STUDIO_UPLOAD_DIR", "private/uploads"))
+)
 project, items = (
     bucket.project(os.environ["STUDIO_PROJECT"]) if bucket else load_project(manifest)
 )
@@ -43,27 +53,39 @@ events = sa.Table(
 meta.create_all(db)
 c = events.c
 
-
-actor_dependency = register(app, db, project, items, events, host)
+projects = ProjectManager(db, project, items, upload_store)
+actor_dependency = register(app, db, project, items, events, host, projects=projects)
 j = jobs.c
 
 
-def assignment(conn, key, u):
-    if key not in items:
+def resolve_project(conn, req: Request | None = None):
+    requested = (
+        (req.headers.get("x-project") or req.query_params.get("project"))
+        if req is not None
+        else None
+    )
+    return projects.resolve(conn, requested)
+
+
+def assignment(conn, key, u, *, pid=None, pmeta=None, pitems=None):
+    pid = pid or project
+    pitems = items if pitems is None else pitems
+    single_step = bool(pmeta and pmeta.get("workflow") == "single")
+    if key not in pitems:
         raise HTTPException(404)
     job = conn.execute(
-        sa.select(jobs).where(j.project == project, j.key == key)
+        sa.select(jobs).where(j.project == pid, j.key == key)
     ).first()
     if not job or u not in (job.a, job.b):
         raise HTTPException(403, "Chưa được phân công")
-    it = dict(items[key], first=job.a)
+    it = dict(pitems[key], first=job.a)
     independent = it["mode"] == "independent"
-    review = not independent and u != it["first"]
+    review = not independent and not single_step and bool(job.b) and u != it["first"]
 
     def latest(actor):
         return conn.execute(
             sa.select(events)
-            .where(c.project == project, c.key == key, c.actor == actor)
+            .where(c.project == pid, c.key == key, c.actor == actor)
             .order_by(c.rev.desc())
             .limit(1)
         ).first()
@@ -81,19 +103,22 @@ def assignment(conn, key, u):
     return it, step, latest(u), previous
 
 
-def can_view_image(conn, key, u):
-    if key not in items:
+def can_view_image(conn, key, u, *, pid=None, pmeta=None, pitems=None):
+    pid = pid or project
+    pitems = items if pitems is None else pitems
+    single_step = bool(pmeta and pmeta.get("workflow") == "single")
+    if key not in pitems:
         raise HTTPException(404)
     job = conn.execute(
-        sa.select(j.a, j.b).where(j.project == project, j.key == key)
+        sa.select(j.a, j.b).where(j.project == pid, j.key == key)
     ).first()
     if not job or u not in (job.a, job.b):
         raise HTTPException(403, "Chưa được phân công")
-    it = items[key]
-    if it["mode"] != "independent" and u != job.a:
+    it = pitems[key]
+    if it["mode"] != "independent" and not single_step and job.b and u != job.a:
         first_final = conn.scalar(
             sa.select(c.final)
-            .where(c.project == project, c.key == key, c.actor == job.a)
+            .where(c.project == pid, c.key == key, c.actor == job.a)
             .order_by(c.rev.desc())
             .limit(1)
         )
@@ -103,11 +128,13 @@ def can_view_image(conn, key, u):
 
 
 @app.get("/api")
-def queue(u=actor_dependency):
+def queue(req: Request, u=actor_dependency):
     with db.connect() as conn:
-        list_order = {k: i for i, k in enumerate(items)}
+        pid, pmeta, pitems = resolve_project(conn, req)
+        single_step = pmeta.get("workflow") == "single"
+        list_order = {k: i for i, k in enumerate(pitems)}
         mine = conn.execute(
-            sa.select(jobs).where(j.project == project, sa.or_(j.a == u, j.b == u))
+            sa.select(jobs).where(j.project == pid, sa.or_(j.a == u, j.b == u))
         ).all()
         state = {
             (r.key, r.actor): r.final
@@ -117,17 +144,19 @@ def queue(u=actor_dependency):
                     events, jobs, sa.and_(j.project == c.project, j.key == c.key)
                 )
                 .where(
-                    c.project == project,
+                    c.project == pid,
                     current(events),
                     sa.or_(c.actor == u, sa.and_(j.b == u, c.actor == j.a, c.final)),
                 )
             )
         }
-        returned = returned_tasks(conn, audit, project, u)
+        returned = returned_tasks(conn, audit, pid, u)
         tasks = []
-        for job in sorted(mine, key=lambda r: list_order[r.key]):
-            mode = items[job.key]["mode"]
-            review = job.b == u and mode != "independent"
+        for job in sorted(mine, key=lambda r: list_order.get(r.key, 0)):
+            if job.key not in pitems:
+                continue
+            mode = pitems[job.key]["mode"]
+            review = not single_step and bool(job.b) and job.b == u and mode != "independent"
             if review and not state.get((job.key, job.a)):
                 continue
             status = state.get((job.key, u))
@@ -137,7 +166,7 @@ def queue(u=actor_dependency):
                     "mode": mode,
                     "review": review,
                     "returned": job.key in returned and not status,
-                    "sides": list(items[job.key]["images"]),
+                    "sides": list(pitems[job.key]["images"]),
                     "state": "todo"
                     if status is None
                     else "done"
@@ -145,20 +174,29 @@ def queue(u=actor_dependency):
                     else "draft",
                 }
             )
-        return {"project": project, "tasks": tasks}
+        return {
+            "project": pid,
+            "project_name": pmeta.get("name", ""),
+            "workflow": pmeta.get("workflow", "two_step"),
+            "schema": pmeta.get("schema"),
+            "tasks": tasks,
+        }
 
 
 @app.get("/api/task/{key}")
-def task(key: str, u=actor_dependency):
+def task(key: str, req: Request, u=actor_dependency):
     with db.begin() as conn:
-        it, step, last, prev = assignment(conn, key, u)
+        pid, pmeta, pitems = resolve_project(conn, req)
+        it, step, last, prev = assignment(
+            conn, key, u, pid=pid, pmeta=pmeta, pitems=pitems
+        )
         if prev:
             conn.execute(
                 jobs.update()
-                .where(j.project == project, j.key == key, j.b == u)
+                .where(j.project == pid, j.key == key, j.b == u)
                 .values(started=True)
             )
-        rows = trail(conn, audit, project, key)
+        rows = trail(conn, audit, pid, key)
         if prev and not any(
             r.action == "review_start"
             and r.payload.get("parent") == [it["first"], prev.rev]
@@ -166,7 +204,7 @@ def task(key: str, u=actor_dependency):
         ):
             conn.execute(
                 audit.insert().values(
-                    project=project,
+                    project=pid,
                     actor=u,
                     at=time.time(),
                     action="review_start",
@@ -193,12 +231,23 @@ def task(key: str, u=actor_dependency):
                 ]
             ).model_dump()
         )
+        is_legacy = pmeta.get("is_legacy", True)
+        schema = (
+            legacy_project_schema(it["ontology"], "real" in it["images"])
+            if is_legacy
+            else pmeta["schema"]
+        )
+        class_list = (
+            classes(it["ontology"]) if is_legacy else schema_class_names(schema)
+        )
         return {
             "id": key,
             "step": step,
             "notice": notice(rows, u) if not (last and last.final) else "",
-            "classes": classes(it["ontology"]),
+            "classes": class_list,
             "ontology": it["ontology"],
+            "schema": schema,
+            "is_legacy": is_legacy,
             "sizes": {s: v["size"] for s, v in it["images"].items()},
             "proposals": props,
             "rev": last.rev if last else 0,
@@ -213,17 +262,20 @@ def task(key: str, u=actor_dependency):
 
 
 @app.get("/api/image/{key}/{side}")
-def image(key: str, side: str, u=actor_dependency):
+def image(key: str, side: str, req: Request, u=actor_dependency):
     with db.connect() as conn:
-        it = can_view_image(conn, key, u)
-    return serve_image(it, side)
+        pid, pmeta, pitems = resolve_project(conn, req)
+        it = can_view_image(conn, key, u, pid=pid, pmeta=pmeta, pitems=pitems)
+    return serve_image(it, side, is_legacy=pmeta.get("is_legacy", True))
 
 
-def serve_image(it, side):
+def serve_image(it, side, is_legacy=True):
     if side not in it["images"]:
         raise HTTPException(404)
     info = it["images"][side]
-    if bucket:
+    if not is_legacy:
+        data = upload_store.image(info["sha256"])
+    elif bucket:
         data = bucket.image(info["sha256"])
     else:
         data = (manifest.parent / info["file"]).read_bytes()
@@ -241,27 +293,37 @@ def serve_image(it, side):
 
 
 @app.get("/api/instruction/{key}")
-def instruction(key: str, u=actor_dependency):
+def instruction(key: str, req: Request, u=actor_dependency):
     with db.connect() as conn:
-        return assignment(conn, key, u)[0].get("instruction", "Chưa có yêu cầu sinh")
+        pid, pmeta, pitems = resolve_project(conn, req)
+        return assignment(conn, key, u, pid=pid, pmeta=pmeta, pitems=pitems)[0].get(
+            "instruction", "Chưa có yêu cầu sinh"
+        )
 
 
 @app.put("/api/task/{key}")
-def save(key: str, rev: int, submit: bool, d: Draft, u=actor_dependency):
+def save(key: str, rev: int, submit: bool, d: Draft, req: Request, u=actor_dependency):
     try:
         with db.begin() as conn:
+            pid, pmeta, pitems = resolve_project(conn, req)
+            single_step = pmeta.get("workflow") == "single"
             conn.execute(
                 jobs.update()
-                .where(j.project == project, j.key == key, sa.or_(j.a == u, j.b == u))
+                .where(j.project == pid, j.key == key, sa.or_(j.a == u, j.b == u))
                 .values(started=True)
             )
-            it, _step, last, prev = assignment(conn, key, u)
+            it, _step, last, prev = assignment(
+                conn, key, u, pid=pid, pmeta=pmeta, pitems=pitems
+            )
             if rev != (last.rev if last else 0) or last and last.final:
                 raise HTTPException(409, "Bản đã thay đổi hoặc đã khóa")
-            check(d, it, prev is not None, submit)
+            if pmeta.get("is_legacy", True):
+                check(d, it, prev is not None, submit)
+            else:
+                check_dynamic(d, it, pmeta["schema"], prev is not None, submit)
             conn.execute(
                 events.insert().values(
-                    project=project,
+                    project=pid,
                     key=key,
                     actor=u,
                     rev=rev + 1,
@@ -270,70 +332,79 @@ def save(key: str, rev: int, submit: bool, d: Draft, u=actor_dependency):
                     final=submit,
                 )
             )
-            if submit and _step == "step1":
+            if submit and _step == "step1" and not single_step:
                 reviewer = conn.scalar(
-                    sa.select(j.b).where(j.project == project, j.key == key)
+                    sa.select(j.b).where(j.project == pid, j.key == key)
                 )
-                prior = conn.scalar(
-                    sa.select(sa.func.max(c.rev)).where(
-                        c.project == project, c.key == key, c.actor == reviewer
-                    )
-                )
-                conn.execute(
-                    audit.insert().values(
-                        project=project,
-                        actor=u,
-                        at=time.time(),
-                        action="review",
-                        payload={"name": key, "step": 2, "targets": [reviewer]},
-                    )
-                )
-                if prior:
-                    conn.execute(
-                        audit.insert().values(
-                            project=project,
-                            actor=u,
-                            at=time.time(),
-                            action="review_seed",
-                            payload={"name": key, "target": [reviewer, prior + 1]},
+                if reviewer:
+                    prior = conn.scalar(
+                        sa.select(sa.func.max(c.rev)).where(
+                            c.project == pid, c.key == key, c.actor == reviewer
                         )
                     )
-                    append_draft(
-                        conn,
-                        events,
-                        project,
-                        key,
-                        reviewer,
-                        prior + 1,
-                        review_data(d.model_dump(mode="json")),
+                    conn.execute(
+                        audit.insert().values(
+                            project=pid,
+                            actor=u,
+                            at=time.time(),
+                            action="review",
+                            payload={"name": key, "step": 2, "targets": [reviewer]},
+                        )
                     )
+                    if prior:
+                        conn.execute(
+                            audit.insert().values(
+                                project=pid,
+                                actor=u,
+                                at=time.time(),
+                                action="review_seed",
+                                payload={"name": key, "target": [reviewer, prior + 1]},
+                            )
+                        )
+                        append_draft(
+                            conn,
+                            events,
+                            pid,
+                            key,
+                            reviewer,
+                            prior + 1,
+                            review_data(d.model_dump(mode="json")),
+                        )
         return rev + 1
     except sa.exc.IntegrityError:
         raise HTTPException(409, "Xung đột phiên bản")
 
 
 @app.get("/api/export")
-def export(u=actor_dependency):
+def export(req: Request, u=actor_dependency):
     records = []
     with db.connect() as conn:
+        pid, pmeta, pitems = resolve_project(conn, req)
+        is_legacy = pmeta.get("is_legacy", True)
+        schema = pmeta.get("schema")
         for key in conn.scalars(
             sa.select(c.key)
-            .where(c.actor == u, c.project == project, c.final, current(events))
+            .where(c.actor == u, c.project == pid, c.final, current(events))
             .order_by(c.key)
         ).all():
-            it, step, last, prev = assignment(conn, key, u)
+            it, step, last, prev = assignment(
+                conn, key, u, pid=pid, pmeta=pmeta, pitems=pitems
+            )
             d = Draft(**last.data)
-            check(d, it, prev is not None, True)
+            if is_legacy:
+                check(d, it, prev is not None, True)
+            else:
+                check_dynamic(d, it, schema, prev is not None, True)
             users = [it["first"], u] if prev else [u]
+            minutes = (d.seconds + (prev.data["seconds"] if prev else 0)) / 60
+            label = (
+                render(it, d, step, users, minutes)
+                if is_legacy
+                else render_dynamic(it, d, step, users, minutes, schema)
+            )
             records.append(
                 {
-                    "label": render(
-                        it,
-                        d,
-                        step,
-                        users,
-                        (d.seconds + (prev.data["seconds"] if prev else 0)) / 60,
-                    ),
+                    "label": label,
                     "evidence": {
                         "input": {k: v for k, v in it.items() if k != "first"},
                         "revision": last.rev,
@@ -348,7 +419,7 @@ def export(u=actor_dependency):
     ).encode()
     return {
         "sandbox": True,
-        "manifest_sha256": project,
+        "manifest_sha256": pid,
         "records_sha256": digest(raw),
         "records": records,
     }
@@ -365,6 +436,7 @@ register_activity(
     events,
     assignment,
     serve_image,
+    projects=projects,
 )
 
 app.mount("/", StaticFiles(directory="dist", html=True))

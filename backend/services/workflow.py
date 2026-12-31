@@ -4,7 +4,7 @@ import hashlib
 import time
 
 import sqlalchemy as sa
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field
 
 CHANGES = (
@@ -173,36 +173,43 @@ def append_draft(conn, events, project, key, actor, rev, data):
     )
 
 
-def register_workflow(app, db, project, items, events, auth, jobs, audit):
+def register_workflow(app, db, project, items, events, auth, jobs, audit, projects=None):
     e, j = events.c, jobs.c
 
-    def run(key, user, change=None):
+    def run(key, user, req: Request, change=None):
         with db.begin() as conn:
-            scope = (j.project == project, j.key == key)
+            if projects is not None:
+                pid, pmeta, pitems = projects.resolve(
+                    conn, req.headers.get("x-project") or req.query_params.get("project")
+                )
+            else:
+                pid, pmeta, pitems = project, {"workflow": "two_step"}, items
+            scope = (j.project == pid, j.key == key)
             if change:
                 conn.execute(jobs.update().where(*scope).values(version=j.version))
             job = conn.execute(sa.select(jobs).where(*scope)).first()
             admin = user == "admin"
-            if not job or key not in items or not (admin or user in (job.a, job.b)):
+            if not job or key not in pitems or not (admin or user in (job.a, job.b)):
                 raise HTTPException(403)
-            blind = items[key]["mode"] == "independent"
+            blind = pitems[key]["mode"] == "independent"
+            single_step = pmeta.get("workflow") == "single" or not job.b
             revisions = conn.execute(
                 sa.select(events)
-                .where(e.project == project, e.key == key, current(events))
+                .where(e.project == pid, e.key == key, current(events))
                 .order_by(e.at.desc(), e.rev.desc())
             ).all()
             latest = {r.actor: r for r in revisions}
-            left, right = latest.get(job.a), latest.get(job.b)
+            left, right = latest.get(job.a), latest.get(job.b) if job.b else None
             done1 = left and left.final
-            if not admin and not blind and user == job.b and not done1:
+            if not admin and not blind and not single_step and user == job.b and not done1:
                 raise HTTPException(403)
-            rows = trail(conn, audit, project, key)
+            rows = trail(conn, audit, pid, key)
             actions, last, started = permissions(rows, job, user, blind, left, right)
             waiting = last and last.action == "request"
             token = hashlib.sha256(
                 repr(
                     (
-                        project,
+                        pid,
                         key,
                         user,
                         job.version,
@@ -215,7 +222,7 @@ def register_workflow(app, db, project, items, events, auth, jobs, audit):
             if not change:
                 revisions = conn.execute(
                     sa.select(e.actor, e.final, e.at, e.rev).where(
-                        e.project == project, e.key == key
+                        e.project == pid, e.key == key
                     )
                 ).all()
                 history = timeline(rows, revisions, job, user, admin)
@@ -247,18 +254,18 @@ def register_workflow(app, db, project, items, events, auth, jobs, audit):
                 append_draft(
                     conn,
                     events,
-                    project,
+                    pid,
                     key,
                     source.actor,
                     source.rev + 1,
                     dict(source.data, scanned=False),
                 )
-                if step == 1 and not blind and (right or started):
+                if step == 1 and not blind and not single_step and (right or started):
                     # Fence even a reviewer who opened revision zero without saving.
                     append_draft(
                         conn,
                         events,
-                        project,
+                        pid,
                         key,
                         job.b,
                         right.rev + 1 if right else 1,
@@ -267,7 +274,7 @@ def register_workflow(app, db, project, items, events, auth, jobs, audit):
                 conn.execute(jobs.update().where(*scope).values(version=j.version + 1))
             conn.execute(
                 audit.insert().values(
-                    project=project,
+                    project=pid,
                     at=time.time(),
                     actor=user,
                     action=action,
@@ -287,9 +294,9 @@ def register_workflow(app, db, project, items, events, auth, jobs, audit):
             return True
 
     @app.get("/api/workflow/{key}")
-    def workflow(key: str, u=auth):
-        return run(key, u)
+    def workflow(key: str, req: Request, u=auth):
+        return run(key, u, req)
 
     @app.post("/api/workflow/{key}")
-    def transition(key: str, body: Change, u=auth):
-        return run(key, u, body)
+    def transition(key: str, body: Change, req: Request, u=auth):
+        return run(key, u, req, body)

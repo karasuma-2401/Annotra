@@ -79,10 +79,10 @@ class Member(BaseModel):
 class Batch(BaseModel):
     keys: dict[str, int] = Field(min_length=1, max_length=5500)
     a: str
-    b: str
+    b: str = ""
 
 
-def register(app, db, project, items, events, public_host=None):
+def register(app, db, project, items, events, public_host=None, projects=None):
     allowed_origins = {"https://" + public_host} if public_host else set()
     frontend = os.getenv("STUDIO_FRONTEND_ORIGIN")
     if public_host and frontend:
@@ -100,18 +100,34 @@ def register(app, db, project, items, events, public_host=None):
     meta.create_all(db)
     j = jobs.c
     m = accounts.c
-    scope = j.project == project
 
-    def log(conn, action, payload):
+    def resolve(conn, req: Request | None = None):
+        if projects is not None:
+            requested = (
+                (req.headers.get("x-project") or req.query_params.get("project"))
+                if req is not None
+                else None
+            )
+            return projects.resolve(conn, requested)
+        return (
+            project,
+            {"id": project, "workflow": "two_step", "is_legacy": True, "schema": None},
+            items,
+        )
+
+    def log_for(conn, pid, action, payload):
         conn.execute(
             audit.insert().values(
                 at=time.time(),
-                project=project,
+                project=pid,
                 actor="admin",
                 action=action,
                 payload=payload,
             )
         )
+
+    def log(conn, action, payload, pid=None):
+        log_for(conn, pid or project, action, payload)
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request, exc):
@@ -332,8 +348,9 @@ def register(app, db, project, items, events, public_host=None):
         return True
 
     @app.get("/api/team")
-    def dashboard(_=manager):
+    def dashboard(req: Request, _=manager):
         with db.connect() as conn:
+            pid, pmeta, pitems = resolve(conn, req)
             members = (
                 conn.execute(
                     sa.select(
@@ -348,18 +365,20 @@ def register(app, db, project, items, events, public_host=None):
                 .mappings()
                 .all()
             )
-            records = {r.key: r for r in conn.execute(sa.select(jobs).where(scope))}
-            requests = pending(conn, audit, project)
+            records = {
+                r.key: r for r in conn.execute(sa.select(jobs).where(j.project == pid))
+            }
+            requests = pending(conn, audit, pid)
             done = {
                 (r.key, r.actor)
                 for r in conn.execute(
                     sa.select(events.c.key, events.c.actor).where(
-                        events.c.project == project, events.c.final, current(events)
+                        events.c.project == pid, events.c.final, current(events)
                     )
                 )
             }
             rows = []
-            for k, it in items.items():
+            for k, it in pitems.items():
                 r = records.get(k)
                 rows.append(
                     {
@@ -370,23 +389,36 @@ def register(app, db, project, items, events, public_host=None):
                         "version": r.version if r else 0,
                         "started": bool(r and r.started),
                         "requested": k in requests,
-                        "finished": [x for x in (r.a, r.b) if (k, x) in done]
+                        "finished": [x for x in (r.a, r.b) if x and (k, x) in done]
                         if r
                         else [],
                     }
                 )
-            return {"members": [dict(v) for v in members], "rows": rows}
+            return {
+                "project": pid,
+                "workflow": pmeta.get("workflow", "two_step"),
+                "members": [dict(v) for v in members],
+                "rows": rows,
+            }
 
     @app.post("/api/assign")
-    def assign(batch: Batch, _=manager):
-        if (
-            batch.a == batch.b
-            or not batch.keys
-            or not batch.keys.keys() <= items.keys()
-        ):
-            raise HTTPException(422, "Cần chọn mẫu và hai người khác nhau")
+    def assign(batch: Batch, req: Request, _=manager):
         try:
             with db.begin() as conn:
+                pid, pmeta, pitems = resolve(conn, req)
+                single_step = pmeta.get("workflow") == "single"
+                if (
+                    not batch.keys
+                    or not batch.keys.keys() <= pitems.keys()
+                    or not batch.a
+                    or (not single_step and (not batch.b or batch.a == batch.b))
+                ):
+                    raise HTTPException(
+                        422,
+                        "Cần chọn mẫu và người gán"
+                        if single_step
+                        else "Cần chọn mẫu và hai người khác nhau",
+                    )
                 roles = dict(
                     conn.execute(
                         sa.select(m.name, m.role).where(
@@ -396,33 +428,40 @@ def register(app, db, project, items, events, public_host=None):
                 )
                 if roles.get(batch.a) not in ("annotator", "both"):
                     raise HTTPException(422, "Người thứ nhất phải có quyền gán")
+                target_b = "" if single_step else batch.b
                 for key, version in sorted(batch.keys.items()):
-                    need = (
-                        "annotator"
-                        if items[key]["mode"] == "independent"
-                        else "reviewer"
-                    )
-                    if roles.get(batch.b) not in (need, "both"):
-                        raise HTTPException(422, "Sai vai trò người thứ hai")
+                    if not single_step:
+                        need = (
+                            "annotator"
+                            if pitems[key]["mode"] == "independent"
+                            else "reviewer"
+                        )
+                        if roles.get(target_b) not in (need, "both"):
+                            raise HTTPException(422, "Sai vai trò người thứ hai")
                     values = {
                         "a": batch.a,
-                        "b": batch.b,
+                        "b": target_b,
                         "version": version + 1,
                         "started": False,
                     }
                     if not version:
                         conn.execute(
-                            jobs.insert().values(project=project, key=key, **values)
+                            jobs.insert().values(project=pid, key=key, **values)
                         )
                     elif not conn.execute(
                         jobs.update()
-                        .where(scope, j.key == key, j.version == version, ~j.started)
+                        .where(
+                            j.project == pid,
+                            j.key == key,
+                            j.version == version,
+                            ~j.started,
+                        )
                         .values(**values)
                     ).rowcount:
                         raise HTTPException(
                             409, "Có mẫu đã bắt đầu hoặc vừa được giao lại"
                         )
-                log(conn, "assign", batch.model_dump())
+                log_for(conn, pid, "assign", batch.model_dump())
         except sa.exc.IntegrityError:
             raise HTTPException(409, "Phân công đã thay đổi")
         return True
@@ -445,5 +484,12 @@ def register(app, db, project, items, events, public_host=None):
         hashed,
         log,
         throttle,
+        projects=projects,
     )
+    if projects is not None:
+        from backend.api.projects import register_projects
+
+        register_projects(
+            app, db, projects, auth, manager, jobs, events, audit, log_for
+        )
     return auth

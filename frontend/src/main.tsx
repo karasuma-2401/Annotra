@@ -26,6 +26,8 @@ import "./features/workspace/workspace.css";
 
 import "./features/workflow/compare.css";
 
+import "./features/projects/projects.css";
+
 createRoot(document.getElementById("root")!).render(
   <StudioLocale>
     <StudioTheme>

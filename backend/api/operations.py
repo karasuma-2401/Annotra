@@ -11,6 +11,7 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field, SecretStr
 
 from backend.domain.model import Draft, check, digest, merged_record, render
+from backend.domain.schema import check_dynamic, render_dynamic
 from backend.services.workflow import FORKS, current, register_workflow
 
 
@@ -35,9 +36,26 @@ def register_ops(
     hashed,
     log,
     throttle,
+    projects=None,
 ):
-    register_workflow(app, db, project, items, events, auth, jobs, audit)
+    register_workflow(
+        app, db, project, items, events, auth, jobs, audit, projects=projects
+    )
     e, m, j = events.c, accounts.c, jobs.c
+
+    def resolve(conn, req: Request | None = None):
+        if projects is not None:
+            requested = (
+                (req.headers.get("x-project") or req.query_params.get("project"))
+                if req is not None
+                else None
+            )
+            return projects.resolve(conn, requested)
+        return (
+            project,
+            {"id": project, "workflow": "two_step", "is_legacy": True, "schema": None},
+            items,
+        )
 
     @app.post("/api/password")
     def password(body: Password, req: Request, u=auth):
@@ -88,17 +106,18 @@ def register_ops(
         return {"code": code}
 
     @app.get("/api/history/{key}")
-    def history(key: str, u=auth):
+    def history(key: str, req: Request, u=auth):
         with db.connect() as conn:
+            pid, _, _ = resolve(conn, req)
             if not conn.scalar(
                 sa.select(j.key).where(
-                    j.project == project, j.key == key, sa.or_(j.a == u, j.b == u)
+                    j.project == pid, j.key == key, sa.or_(j.a == u, j.b == u)
                 )
             ):
                 raise HTTPException(403)
             rs = conn.execute(
                 sa.select(events)
-                .where(e.project == project, e.key == key, e.actor == u)
+                .where(e.project == pid, e.key == key, e.actor == u)
                 .order_by(e.rev.desc())
                 .limit(30)
             )
@@ -114,20 +133,20 @@ def register_ops(
                 for r in rs
             ]
 
-    def snapshot(conn):
+    def snapshot(conn, pid):
         assignments = {
-            r.key: r for r in conn.execute(sa.select(jobs).where(j.project == project))
+            r.key: r for r in conn.execute(sa.select(jobs).where(j.project == pid))
         }
         revisions = conn.execute(
             sa.select(e.key, e.actor, sa.func.max(e.rev))
-            .where(e.project == project)
+            .where(e.project == pid)
             .group_by(e.key, e.actor)
         )
         started = {(r[0], r[1]) for r in revisions}
         finals = {
             (r.key, r.actor): r
             for r in conn.execute(
-                sa.select(events).where(e.project == project, e.final, current(events))
+                sa.select(events).where(e.project == pid, e.final, current(events))
             )
         }
         return assignments, started, finals
@@ -138,14 +157,16 @@ def register_ops(
             "counts": Counter(
                 b["cls"]
                 for b in d["boxes"]
-                if b["decision"] != "rejected" and b["valid"] == "true"
+                if b["decision"] != "rejected" and b.get("valid", "true") == "true"
             ),
         }
 
     @app.get("/api/insights")
-    def insights(_=manager):
+    def insights(req: Request, _=manager):
         with db.connect() as conn:
-            assigned, started, final = snapshot(conn)
+            pid, pmeta, pitems = resolve(conn, req)
+            single_step = pmeta.get("workflow") == "single"
+            assigned, started, final = snapshot(conn, pid)
             stats = {
                 name: {"name": name, "submitted": 0, "seconds": 0}
                 for name in conn.scalars(
@@ -162,33 +183,34 @@ def register_ops(
                 }
                 for r in conn.execute(
                     sa.select(audit)
-                    .where(audit.c.project == project)
+                    .where(audit.c.project == pid)
                     .order_by(audit.c.id.desc())
                     .limit(100)
                 )
             ]
         rows, comparisons, decisions = [], [], Counter()
-        for key, it in items.items():
+        for key, it in pitems.items():
             job = assigned.get(key)
             a, b = (job.a, job.b) if job else ("", "")
-            left, right = final.get((key, a)), final.get((key, b))
+            left = final.get((key, a)) if a else None
+            right = final.get((key, b)) if b else None
             independent = it["mode"] == "independent"
             stage = (
                 "unassigned"
                 if not job
                 else "done"
-                if left and right
+                if (left and (single_step or not b or right))
                 else "review"
                 if left and not independent
                 else "draft"
-                if (key, a) in started or (key, b) in started
+                if (key, a) in started or (b and (key, b) in started)
                 else "todo"
             )
             rows.append(
                 {
                     "id": key,
                     "mode": it["mode"],
-                    "batch": it.get("batch", "Pilot"),
+                    "batch": it.get("batch", pmeta.get("name", "Pilot")),
                     "a": a,
                     "b": b,
                     "stage": stage,
@@ -214,7 +236,7 @@ def register_ops(
                     }
                 )
         return {
-            "project": project,
+            "project": pid,
             "rows": rows,
             "members": list(stats.values()),
             "audit": logs,
@@ -222,32 +244,48 @@ def register_ops(
             "comparisons": comparisons,
         }
 
-    @app.get("/api/release")
-    def release(_=manager):
+    def build_release(req: Request):
         with db.connect() as conn:
-            assigned, _, final = snapshot(conn)
+            pid, pmeta, pitems = resolve(conn, req)
+            assigned, _, final = snapshot(conn, pid)
+        is_legacy = pmeta.get("is_legacy", True)
+        single_step = pmeta.get("workflow") == "single"
+        schema = pmeta.get("schema")
         records = []
-        for key, it in items.items():
+        completed_keys = 0
+        for key, it in pitems.items():
             job = assigned.get(key)
             if not job:
                 continue
-            a, b = final.get((key, job.a)), final.get((key, job.b))
-            if not (a and b):
-                continue
-            independent = it["mode"] == "independent"
-            for r, step in [
-                (a, "independent_A" if independent else "step1"),
-                (b, "independent_B" if independent else "reviewed"),
-            ]:
+            a = final.get((key, job.a)) if job.a else None
+            b = final.get((key, job.b)) if job.b else None
+            if single_step or not job.b:
+                if not a:
+                    continue
+                completed_keys += 1
+                steps_list = [(a, "step1")]
+            else:
+                if not (a and b):
+                    continue
+                completed_keys += 1
+                independent = it["mode"] == "independent"
+                steps_list = [
+                    (a, "independent_A" if independent else "step1"),
+                    (b, "independent_B" if independent else "reviewed"),
+                ]
+            for r, step in steps_list:
                 draft = Draft.model_validate(r.data)
-                check(draft, it, step == "reviewed", True)
+                if is_legacy:
+                    check(draft, it, step == "reviewed", True)
+                else:
+                    check_dynamic(draft, it, schema, step == "reviewed", True)
                 pair = step == "reviewed"
-                label = render(
-                    it,
-                    draft,
-                    step,
-                    [job.a, job.b] if pair else [r.actor],
-                    (draft.seconds + (a.data["seconds"] if pair else 0)) / 60,
+                users = [job.a, job.b] if pair else [r.actor]
+                minutes = (draft.seconds + (a.data["seconds"] if pair else 0)) / 60
+                label = (
+                    render(it, draft, step, users, minutes)
+                    if is_legacy
+                    else render_dynamic(it, draft, step, users, minutes, schema)
                 )
                 records.append(
                     {
@@ -264,13 +302,18 @@ def register_ops(
         raw = json.dumps(
             records, ensure_ascii=False, sort_keys=True, separators=(",", ":")
         ).encode()
-        return {
+        return pid, pitems, {
             "sandbox": True,
-            "manifest_sha256": project,
+            "manifest_sha256": pid,
             "records_sha256": digest(raw),
             "records": records,
-            "incomplete": len(items) - len(records) // 2,
+            "incomplete": len(pitems) - completed_keys,
         }
+
+    @app.get("/api/release")
+    def release(req: Request, _=manager):
+        _, _, bundle = build_release(req)
+        return bundle
 
     @app.post("/api/preflight")
     def preflight(body: list[dict], _=manager):
@@ -300,7 +343,8 @@ def register_ops(
             "independent": sum(i["mode"] == "independent" for i in body),
         }
 
-    def schedule(conn):
+    def schedule(conn, pid, pmeta, pitems):
+        single_step = pmeta.get("workflow") == "single"
         members = dict(
             conn.execute(
                 sa.select(m.name, m.role)
@@ -309,17 +353,27 @@ def register_ops(
             ).all()
         )
         existing = {
-            r.key: r for r in conn.execute(sa.select(jobs).where(j.project == project))
+            r.key: r for r in conn.execute(sa.select(jobs).where(j.project == pid))
         }
-        first = Counter(r.a for r in existing.values())
-        second = Counter(r.b for r in existing.values())
-        pairs = Counter((r.a, r.b) for r in existing.values())
+        first = Counter(r.a for r in existing.values() if r.a)
+        second = Counter(r.b for r in existing.values() if r.b)
+        pairs = Counter((r.a, r.b) for r in existing.values() if r.a and r.b)
         rows = []
         pending = 0
-        for key, it in sorted(items.items()):
+        for key, it in sorted(pitems.items()):
             if key in existing:
                 continue
             pending += 1
+            if single_step:
+                annotators = [
+                    a for a in members if members[a] in ("both", "annotator")
+                ]
+                if not annotators:
+                    continue
+                a = min(annotators, key=lambda name: (first[name], name))
+                first[a] += 1
+                rows.append({"id": key, "a": a, "b": "", "mode": it["mode"]})
+                continue
             role = "annotator" if it["mode"] == "independent" else "reviewer"
             choices = [
                 (a, b)
@@ -346,22 +400,24 @@ def register_ops(
         return {"rows": rows, "pending": pending - len(rows)}
 
     @app.get("/api/plan")
-    def preview(_=manager):
+    def preview(req: Request, _=manager):
         with db.connect() as conn:
-            return schedule(conn)
+            pid, pmeta, pitems = resolve(conn, req)
+            return schedule(conn, pid, pmeta, pitems)
 
     @app.post("/api/plan")
-    def allocate(body: dict, _=manager):
+    def allocate(body: dict, req: Request, _=manager):
         try:
             with db.begin() as conn:
-                rows = schedule(conn)["rows"]
+                pid, pmeta, pitems = resolve(conn, req)
+                rows = schedule(conn, pid, pmeta, pitems)["rows"]
                 if not rows or body.get("rows") != rows:
                     raise HTTPException(409, "Hãy tải lại phân công.")
                 conn.execute(
                     jobs.insert(),
                     [
                         {
-                            "project": project,
+                            "project": pid,
                             "key": r["id"],
                             "a": r["a"],
                             "b": r["b"],
@@ -371,18 +427,17 @@ def register_ops(
                         for r in rows
                     ],
                 )
-                log(conn, "auto_assign", {"keys": rows})
+                log(conn, "auto_assign", {"keys": rows}, pid=pid)
         except sa.exc.IntegrityError:
             raise HTTPException(409, "Phân công đã thay đổi.") from None
         return {"count": len(rows)}
 
     @app.post("/api/transfer/{key}")
-    def transfer(key: str, body: dict, _=manager):
+    def transfer(key: str, body: dict, req: Request, _=manager):
         old, new, version = body.get("from"), body.get("to"), body.get("version")
         reason = body.get("reason")
         if (
-            key not in items
-            or type(version) is not int
+            type(version) is not int
             or not isinstance(old, str)
             or not isinstance(new, str)
             or not isinstance(reason, str)
@@ -390,8 +445,11 @@ def register_ops(
         ):
             raise HTTPException(422, "Kiểm tra người nhận, phiên bản và lý do.")
         with db.begin() as conn:
+            pid, _, pitems = resolve(conn, req)
+            if key not in pitems:
+                raise HTTPException(422, "Kiểm tra người nhận, phiên bản và lý do.")
             # Same row lock as save(). Reject stale dialogs and roll back on error.
-            scope = (j.project == project, j.key == key)
+            scope = (j.project == pid, j.key == key)
             if not conn.execute(
                 jobs.update()
                 .where(*scope, j.started, j.version == version)
@@ -401,7 +459,7 @@ def register_ops(
             job = conn.execute(sa.select(jobs).where(*scope)).one()
             if old not in (job.a, job.b) or new in (job.a, job.b):
                 raise HTTPException(422, "Người nhận phải khác cả hai người hiện tại.")
-            blind = items[key]["mode"] == "independent"
+            blind = pitems[key]["mode"] == "independent"
             slot = "a" if job.a == old else "b"
             role = "annotator" if blind or slot == "a" else "reviewer"
             member = conn.scalar(
@@ -411,7 +469,7 @@ def register_ops(
             )
             if member not in ("both", role):
                 raise HTTPException(422, "Người nhận chưa kích hoạt hoặc sai vai trò.")
-            history = (e.project == project, e.key == key)
+            history = (e.project == pid, e.key == key)
             last = conn.execute(
                 sa.select(events)
                 .where(*history, e.actor == old)
@@ -431,7 +489,7 @@ def register_ops(
                 )
                 conn.execute(
                     events.insert().values(
-                        project=project,
+                        project=pid,
                         key=key,
                         actor=new,
                         rev=1,
@@ -454,14 +512,15 @@ def register_ops(
                     "copied": copied,
                     "version": version + 1,
                 },
+                pid=pid,
             )
         return {"version": version + 1, "copied": copied}
 
-    def decisions_for(conn):
+    def decisions_for(conn, pid):
         result = {}
         for action, v in conn.execute(
             sa.select(audit.c.action, audit.c.payload)
-            .where(audit.c.project == project, audit.c.action.in_(("resolve", *FORKS)))
+            .where(audit.c.project == pid, audit.c.action.in_(("resolve", *FORKS)))
             .order_by(audit.c.id)
         ):
             if action == "resolve":
@@ -471,15 +530,16 @@ def register_ops(
         return result
 
     @app.get("/api/decisions")
-    def comparisons(_=manager):
+    def comparisons(req: Request, _=manager):
         with db.connect() as conn:
-            assigned, _, final = snapshot(conn)
-            saved = decisions_for(conn)
+            pid, pmeta, pitems = resolve(conn, req)
+            assigned, _, final = snapshot(conn, pid)
+            saved = decisions_for(conn, pid)
             return [
                 {
                     "id": k,
-                    "mode": items[k]["mode"],
-                    "batch": items[k].get("batch", "Pilot"),
+                    "mode": pitems[k]["mode"],
+                    "batch": pitems[k].get("batch", pmeta.get("name", "Pilot")),
                     "a": r.a,
                     "b": r.b,
                     "parents": [final[k, r.a].rev, final[k, r.b].rev],
@@ -488,11 +548,11 @@ def register_ops(
                     "decision": saved.get(k),
                 }
                 for k, r in sorted(assigned.items())
-                if k in items and (k, r.a) in final and (k, r.b) in final
+                if k in pitems and r.b and (k, r.a) in final and (k, r.b) in final
             ]
 
     @app.post("/api/decisions/{key}")
-    def resolve(key: str, body: dict, _=manager):
+    def resolve_decision(key: str, body: dict, req: Request, _=manager):
         reason = body.get("reason")
         if (
             body.get("choice") not in ("left", "right", "merged")
@@ -501,27 +561,28 @@ def register_ops(
         ):
             raise HTTPException(422, "Chọn bản và ghi lý do.")
         with db.begin() as conn:
+            pid, _, pitems = resolve(conn, req)
             if (
-                key not in items
+                key not in pitems
                 or not conn.execute(
                     jobs.update()
-                    .where(j.project == project, j.key == key, j.started)
+                    .where(j.project == pid, j.key == key, j.started)
                     .values(started=True)
                 ).rowcount
             ):
                 raise HTTPException(409, "Chưa đủ hai bản nộp.")
             job = conn.execute(
-                sa.select(jobs).where(j.project == project, j.key == key)
+                sa.select(jobs).where(j.project == pid, j.key == key)
             ).one()
             finals = {
                 r.actor: r
                 for r in conn.execute(
                     sa.select(events).where(
-                        e.project == project, e.key == key, e.final, current(events)
+                        e.project == pid, e.key == key, e.final, current(events)
                     )
                 )
             }
-            if key in decisions_for(conn) or not {job.a, job.b} <= finals.keys():
+            if key in decisions_for(conn, pid) or not {job.a, job.b} <= finals.keys():
                 raise HTTPException(409, "Đã khóa hoặc chưa đủ hai bản nộp.")
             parents = [finals[job.a].rev, finals[job.b].rev]
             if body.get("parents", parents) != parents:
@@ -543,23 +604,23 @@ def register_ops(
                     for u in (job.a, job.b)
                 ]
                 try:
-                    merged_record(items[key], sources, decision)
+                    merged_record(pitems[key], sources, decision)
                 except ValueError as exc:
                     raise HTTPException(
                         422, "Kiểm tra bản nền và các box được chọn."
                     ) from exc
-            log(conn, "resolve", decision)
+            log(conn, "resolve", decision, pid=pid)
         return True
 
     @app.get("/api/locked")
-    def locked(_=manager):
-        bundle = release(_)
+    def locked(req: Request, _=manager):
+        pid, pitems, bundle = build_release(req)
         with db.connect() as conn:
-            saved = decisions_for(conn)
-        if bundle["incomplete"] or not items.keys() <= saved.keys():
+            saved = decisions_for(conn, pid)
+        if bundle["incomplete"] or not pitems.keys() <= saved.keys():
             raise HTTPException(409, "Cần chốt tất cả mẫu trước khi xuất.")
         chosen = []
-        for idx, k in enumerate(items):
+        for idx, k in enumerate(pitems):
             d = saved[k]
             pair = bundle["records"][2 * idx : 2 * idx + 2]
             if "parents" in d and d["parents"] != [r["revision"] for r in pair]:
@@ -569,7 +630,7 @@ def register_ops(
                     "id": k,
                     "decision": d,
                     "record": merged_record(
-                        items[k], bundle["records"][2 * idx : 2 * idx + 2], d
+                        pitems[k], bundle["records"][2 * idx : 2 * idx + 2], d
                     )
                     if d["choice"] == "merged"
                     else bundle["records"][2 * idx + int(d["choice"] == "right")],

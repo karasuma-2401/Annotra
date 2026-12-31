@@ -1,7 +1,7 @@
 """Role-scoped activity feed and read-only comparison of stored revisions."""
 
 import sqlalchemy as sa
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 
 from backend.services.workflow import CHANGES
 
@@ -29,28 +29,47 @@ def returned_tasks(conn, audit, project, user):
 
 
 def register_activity(
-    app, db, project, items, auth, jobs, audit, events, assignment, serve_image
+    app,
+    db,
+    project,
+    items,
+    auth,
+    jobs,
+    audit,
+    events,
+    assignment,
+    serve_image,
+    projects=None,
 ):
     a, j, e = audit.c, jobs.c, events.c
 
+    def resolve(conn, req: Request):
+        if projects is not None:
+            return projects.resolve(
+                conn, req.headers.get("x-project") or req.query_params.get("project")
+            )
+        return project, {"is_legacy": True}, items
+
     @app.get("/api/inbox")
-    def inbox(u=auth):
+    def inbox(req: Request, u=auth):
         actions = (
             ("request",)
             if u == "admin"
             else ("return", "deny", "reopen1", "reopen2", "fork1", "fork2", "review")
         )
         key = a.payload["name"].as_string()
-        query = (
-            sa.select(a.id, a.action, a.at, a.payload)
-            .join_from(audit, jobs, sa.and_(j.project == a.project, j.key == key))
-            .where(a.project == project, a.action.in_(actions))
-        )
-        if u != "admin":
-            query = query.where(
-                sa.or_(j.a == u, j.b == u), a.payload["targets"][0].as_string() == u
-            )
         with db.connect() as conn:
+            pid, _, _ = resolve(conn, req)
+            query = (
+                sa.select(a.id, a.action, a.at, a.payload)
+                .join_from(audit, jobs, sa.and_(j.project == a.project, j.key == key))
+                .where(a.project == pid, a.action.in_(actions))
+            )
+            if u != "admin":
+                query = query.where(
+                    sa.or_(j.a == u, j.b == u),
+                    a.payload["targets"][0].as_string() == u,
+                )
             feed = [
                 {
                     "id": r.id,
@@ -62,39 +81,41 @@ def register_activity(
                 }
                 for r in conn.execute(query.order_by(a.id.desc()).limit(50))
             ]
-        return {"project": project, "items": feed}
+        return {"project": pid, "items": feed}
 
-    def authorize(conn, key, u):
-        if key not in items:
+    def authorize(conn, pid, pmeta, pitems, key, u):
+        if key not in pitems:
             raise HTTPException(404)
         if u != "admin":
-            assignment(conn, key, u)
+            assignment(conn, key, u, pid=pid, pmeta=pmeta, pitems=pitems)
         elif not conn.scalar(
-            sa.select(j.started).where(j.project == project, j.key == key)
+            sa.select(j.started).where(j.project == pid, j.key == key)
         ):
             raise HTTPException(404)
 
     @app.get("/api/versions/{key}")
-    def version(key: str, actor: str, rev: int, u=auth):
+    def version(key: str, actor: str, rev: int, req: Request, u=auth):
         if u != "admin" and actor != u:
             raise HTTPException(403)
         with db.connect() as conn:
-            authorize(conn, key, u)
+            pid, pmeta, pitems = resolve(conn, req)
+            authorize(conn, pid, pmeta, pitems, key, u)
             data = conn.scalar(
                 sa.select(e.data).where(
-                    e.project == project, e.key == key, e.actor == actor, e.rev == rev
+                    e.project == pid, e.key == key, e.actor == actor, e.rev == rev
                 )
             )
         if data is None:
             raise HTTPException(404)
         fields = ("id", "side", "cls", "xy", "decision")
         return {
-            "sizes": {side: img["size"] for side, img in items[key]["images"].items()},
+            "sizes": {side: img["size"] for side, img in pitems[key]["images"].items()},
             "boxes": [{k: b[k] for k in fields} for b in data["boxes"]],
         }
 
     @app.get("/api/versions/{key}/image/{side}")
-    def version_image(key: str, side: str, u=auth):
+    def version_image(key: str, side: str, req: Request, u=auth):
         with db.connect() as conn:
-            authorize(conn, key, u)
-        return serve_image(items[key], side)
+            pid, pmeta, pitems = resolve(conn, req)
+            authorize(conn, pid, pmeta, pitems, key, u)
+        return serve_image(pitems[key], side, is_legacy=pmeta.get("is_legacy", True))

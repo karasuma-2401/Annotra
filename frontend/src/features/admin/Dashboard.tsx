@@ -2,7 +2,23 @@ import { useThemeMode, ThemeToggle } from "../../shared/theme";
 
 import React, { useState, useRef, useId, useEffect } from "react";
 
-import { request, identity, logout } from "../../shared/session";
+import {
+  request,
+  identity,
+  logout,
+  getActiveProject,
+  setActiveProject,
+} from "../../shared/session";
+
+import { LocaleToggle, useLocale } from "../../shared/i18n";
+
+import {
+  ProjectSwitcher,
+  CreateProjectModal,
+  UploadDatasetModal,
+} from "../projects/ProjectHub";
+
+import { type ProjectSummary } from "../projects/types";
 
 import { Brand } from "../../shared/Brand";
 
@@ -14,6 +30,8 @@ import {
   CheckCircle2,
   Users,
   UserPlus,
+  FolderPlus,
+  Upload,
   ChevronRight,
   Check,
   Copy,
@@ -94,6 +112,14 @@ const roles: Record<string, string> = {
 
 export function Dashboard() {
   const { theme } = useThemeMode();
+  const { lang } = useLocale();
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState(() =>
+    getActiveProject(),
+  );
+  const [workflow, setWorkflow] = useState<string>("two_step");
+  const [createProjOpen, setCreateProjOpen] = useState(false);
+  const [uploadOpen, setUploadOpen] = useState(false);
   const [rows, R] = useState<Row[]>([]);
   const [members, U] = useState<Member[]>([]);
   const [selected, S] = useState<Record<string, number>>({});
@@ -126,11 +152,32 @@ export function Dashboard() {
   const transferToId = useId();
   const transferReasonId = useId();
 
-  const refresh = async () => {
-    const res = await request("team");
-    R(res.rows);
-    U(res.members);
+  const refresh = async (overrideProjectId?: string) => {
+    const pid =
+      overrideProjectId !== undefined ? overrideProjectId : getActiveProject();
+    const [teamRes, projList] = await Promise.all([
+      request("team", undefined, { project: pid }),
+      request("projects", undefined, { project: "" }).catch(() => null),
+    ]);
+    R(teamRes.rows);
+    U(teamRes.members);
+    setWorkflow(teamRes.workflow || "two_step");
+    if (teamRes.project) {
+      setActiveProjectId(teamRes.project);
+    }
+    if (Array.isArray(projList)) {
+      setProjects(projList);
+    }
   };
+
+  function handleSwitchProject(nextId: string) {
+    setActiveProject(nextId);
+    setActiveProjectId(nextId);
+    S({});
+    A("");
+    B("");
+    void run(async () => {});
+  }
 
   async function run(action: () => Promise<void>) {
     W(true);
@@ -231,6 +278,9 @@ export function Dashboard() {
   const requestedCount = rows.filter((r) => r.requested).length;
   const eligible = (m: Member, role: string) =>
     m.active && m.joined && (m.role === "both" || m.role === role);
+  const isSingleWorkflow = workflow === "single";
+  const activeProjectObj =
+    projects.find((p) => p.id === activeProjectId) || projects[0] || null;
   const second = members.filter(
     (m) =>
       m.name !== a &&
@@ -242,10 +292,13 @@ export function Dashboard() {
   );
   const valid =
     members.some((m) => m.name === a && eligible(m, "annotator")) &&
-    second.some((m) => m.name === b);
-  const finished = rows.filter((r) => r.finished.length === 2).length;
+    (isSingleWorkflow || second.some((m) => m.name === b));
+  const requiredFinishes = isSingleWorkflow ? 1 : 2;
+  const finished = rows.filter(
+    (r) => r.finished.length >= requiredFinishes,
+  ).length;
   const inProgressCount = rows.filter(
-    (r) => r.started && r.finished.length < 2,
+    (r) => r.started && r.finished.length < requiredFinishes,
   ).length;
   const assignedCount = rows.filter((r) => !r.started && !!r.a).length;
   const unassignedCount = rows.filter((r) => !r.a).length;
@@ -404,7 +457,38 @@ export function Dashboard() {
         <header className="desk-header">
           <Brand />
           <span className="rp-divider" aria-hidden="true" />
-          <small className="desk-context">Quản trị</small>
+          <small className="desk-context">
+            {lang === "en" ? "Admin" : "Quản trị"}
+          </small>
+          <ProjectSwitcher
+            projects={projects}
+            activeId={activeProjectId}
+            onChange={handleSwitchProject}
+          />
+          <button
+            type="button"
+            className="desk-btn"
+            title={lang === "en" ? "Create new project" : "Tạo dự án mới"}
+            onClick={() => setCreateProjOpen(true)}
+          >
+            <FolderPlus size={14} aria-hidden="true" />
+            <span>{lang === "en" ? "New project" : "Dự án mới"}</span>
+          </button>
+          {activeProjectObj && !activeProjectObj.is_legacy && (
+            <button
+              type="button"
+              className="desk-btn"
+              title={
+                lang === "en"
+                  ? "Upload images or ZIP to this project"
+                  : "Tải ảnh hoặc file ZIP lên dự án này"
+              }
+              onClick={() => setUploadOpen(true)}
+            >
+              <Upload size={14} aria-hidden="true" />
+              <span>{lang === "en" ? "Upload" : "Tải dữ liệu"}</span>
+            </button>
+          )}
 
           <div className="desk-summary">
             {requestedCount > 0 && (
@@ -451,6 +535,7 @@ export function Dashboard() {
                 void refresh().catch(() => {});
               }}
             />
+            <LocaleToggle />
             <ThemeToggle />
             <AccountTools request={request} />
             <button
@@ -951,25 +1036,26 @@ export function Dashboard() {
                     const isMarked = r.id in selected;
                     const canTransfer =
                       r.started &&
-                      r.finished.length < 2 &&
+                      r.finished.length < requiredFinishes &&
                       unfinishedParticipants(r).length > 0;
                     const rowIdCellId = `${rowIdPrefix}-${rowIndex}`;
-                    const statusClass =
-                      r.finished.length === 2
-                        ? "is-done"
-                        : r.started
-                          ? "is-active"
-                          : r.a
-                            ? "is-assigned"
-                            : "";
-                    const statusText =
-                      r.finished.length === 2
-                        ? "Đủ hai lượt"
-                        : r.started
-                          ? "Đang làm"
-                          : r.a
-                            ? "Đã giao"
-                            : "Chưa giao";
+                    const isRowDone = r.finished.length >= requiredFinishes;
+                    const statusClass = isRowDone
+                      ? "is-done"
+                      : r.started
+                        ? "is-active"
+                        : r.a
+                          ? "is-assigned"
+                          : "";
+                    const statusText = isRowDone
+                      ? isSingleWorkflow
+                        ? "Hoàn tất"
+                        : "Đủ hai lượt"
+                      : r.started
+                        ? "Đang làm"
+                        : r.a
+                          ? "Đã giao"
+                          : "Chưa giao";
                     return (
                       <tr
                         key={r.id}
@@ -1008,7 +1094,11 @@ export function Dashboard() {
                                 : " is-two")
                             }
                           >
-                            {r.mode === "independent" ? "Độc lập" : "Hai bước"}
+                            {isSingleWorkflow
+                              ? "Một bước"
+                              : r.mode === "independent"
+                                ? "Độc lập"
+                                : "Hai bước"}
                           </span>
                         </td>
                         {[r.a, r.b].map((m, i) => {
@@ -1158,16 +1248,18 @@ export function Dashboard() {
                         <option key={m.name}>{m.name}</option>
                       ))}
                   </select>
-                  <select
-                    aria-label="Người 2"
-                    value={b}
-                    onChange={(e) => B(e.target.value)}
-                  >
-                    <option value="">Người thứ hai</option>
-                    {second.map((m) => (
-                      <option key={m.name}>{m.name}</option>
-                    ))}
-                  </select>
+                  {!isSingleWorkflow && (
+                    <select
+                      aria-label="Người 2"
+                      value={b}
+                      onChange={(e) => B(e.target.value)}
+                    >
+                      <option value="">Người thứ hai</option>
+                      {second.map((m) => (
+                        <option key={m.name}>{m.name}</option>
+                      ))}
+                    </select>
+                  )}
                   <Button
                     size="2"
                     disabled={busy || !chosen.length || !valid}
@@ -1181,14 +1273,20 @@ export function Dashboard() {
                         return;
                       }
                       void run(async () => {
-                        await request("assign", { keys: selected, a, b });
+                        await request("assign", {
+                          keys: selected,
+                          a,
+                          b: isSingleWorkflow ? "" : b,
+                        });
                         N(
-                          "Đã giao " +
-                            chosen.length +
-                            " mẫu cho " +
-                            a +
-                            " và " +
-                            b,
+                          isSingleWorkflow
+                            ? "Đã giao " + chosen.length + " mẫu cho " + a
+                            : "Đã giao " +
+                                chosen.length +
+                                " mẫu cho " +
+                                a +
+                                " và " +
+                                b,
                         );
                         S({});
                       });
@@ -1209,6 +1307,25 @@ export function Dashboard() {
           </section>
         </div>
       </div>
+      <CreateProjectModal
+        open={createProjOpen}
+        onClose={() => setCreateProjOpen(false)}
+        onCreated={(created) => {
+          setCreateProjOpen(false);
+          handleSwitchProject(created.id);
+          N(`Đã tạo và chuyển sang dự án "${created.name}".`);
+        }}
+      />
+      <UploadDatasetModal
+        project={activeProjectObj}
+        open={uploadOpen}
+        onClose={() => setUploadOpen(false)}
+        onUploaded={(res) => {
+          void run(async () => {
+            N(`Đã tải lên ${res.added} mẫu mới vào dự án.`);
+          });
+        }}
+      />
       {transferRow &&
         typeof document !== "undefined" &&
         createPortal(
