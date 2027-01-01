@@ -194,17 +194,56 @@ def register(app, db, project, items, events, public_host=None, projects=None):
 
     manager = Depends(admin)
 
+    demo_enabled = os.getenv("STUDIO_DEMO") == "1" and not public_host
+    selfhost_setup = os.getenv("STUDIO_SELFHOST") == "1" and not public_host
+
     @app.get("/api/session")
     def session(req: Request):
         who = identify(req)
         with db.connect() as conn:
             setup = (
                 not conn.scalar(sa.select(m.name).where(m.name == "admin"))
-                and req.client.host in ("127.0.0.1", "::1", "testclient")
+                and (
+                    req.client.host in ("127.0.0.1", "::1", "testclient")
+                    or selfhost_setup
+                )
                 and not public_host
-                and db.dialect.name == "sqlite"
+                and (db.dialect.name == "sqlite" or selfhost_setup)
             )
-        return {"setup": setup, "user": dict(who._mapping) if who else None}
+        return {
+            "setup": setup,
+            "demo": demo_enabled,
+            "user": dict(who._mapping) if who else None,
+        }
+
+    if demo_enabled:
+
+        @app.post("/api/demo-login")
+        def demo_login(req: Request, response: Response):
+            now = time.time()
+            throttle(req.client.host, "demo", now)
+            with db.begin() as conn:
+                row = conn.execute(
+                    sa.select(accounts).where(m.name == "demo", m.active)
+                ).first()
+                if not row:
+                    raise HTTPException(404, "Tài khoản demo chưa được khởi tạo")
+                token = secrets.token_urlsafe(32)
+                conn.execute(sessions.delete().where(sessions.c.expiry < now))
+                conn.execute(
+                    sessions.insert().values(
+                        digest=hashed(token), name="demo", expiry=now + 28800
+                    )
+                )
+            response.set_cookie(
+                "rp_session",
+                token,
+                httponly=True,
+                secure=req.url.scheme == "https",
+                samesite="strict",
+                max_age=28800,
+            )
+            return True
 
     @app.post("/api/login")
     def login(body: Login, req: Request, response: Response):
@@ -221,9 +260,12 @@ def register(app, db, project, items, events, public_host=None, projects=None):
                 name == "admin"
                 and not row
                 and not body.invite
-                and req.client.host in ("127.0.0.1", "::1", "testclient")
+                and (
+                    req.client.host in ("127.0.0.1", "::1", "testclient")
+                    or selfhost_setup
+                )
                 and not public_host
-                and db.dialect.name == "sqlite"
+                and (db.dialect.name == "sqlite" or selfhost_setup)
             ):
                 try:
                     conn.execute(

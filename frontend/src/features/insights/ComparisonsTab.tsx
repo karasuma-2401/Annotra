@@ -1,5 +1,10 @@
-import { type InsightComparison, formatStatusLabel } from "./report";
+import {
+  type IaaSummary,
+  type InsightComparison,
+  formatStatusLabel,
+} from "./report";
 import { X, GitCompare, Search } from "lucide-react";
+import { useLocale } from "../../shared/i18n";
 import type { useComparisons } from "./useComparisons";
 
 export function ComparisonsTab({
@@ -7,12 +12,19 @@ export function ComparisonsTab({
   hiddenComparisonsCount,
   eligibleComparisons,
   comparisons,
+  iaa,
 }: {
   model: ReturnType<typeof useComparisons>;
   hiddenComparisonsCount: number;
   eligibleComparisons: InsightComparison[];
   comparisons: InsightComparison[];
+  iaa?: IaaSummary | null;
 }) {
+  const { lang } = useLocale();
+  const fmtPct = (v: number | null | undefined) =>
+    v == null ? "—" : `${(v * 100).toFixed(1)}%`;
+  const fmtDec = (v: number | null | undefined) =>
+    v == null ? "—" : v.toFixed(3);
   const {
     compSearch,
     setCompSearch,
@@ -42,6 +54,44 @@ export function ComparisonsTab({
           ). Bảng chỉ đối chiếu số lượng nhãn giữa hai người thực hiện.
         </div>
       </div>
+
+      {iaa && iaa.pair_count > 0 && (
+        <div
+          className="insights-iaa-strip"
+          aria-label={
+            lang === "en"
+              ? "Inter-Annotator Agreement (IAA)"
+              : "Chỉ số đồng thuận khoa học (IAA)"
+          }
+        >
+          <div className="insights-iaa-card">
+            <span className="insights-iaa-label">
+              {lang === "en" ? "Mean Box IoU" : "IoU trung bình"}
+            </span>
+            <strong className="insights-iaa-val">{fmtPct(iaa.mean_iou)}</strong>
+          </div>
+          <div className="insights-iaa-card">
+            <span className="insights-iaa-label">
+              Box F1 @{iaa.iou_threshold}
+            </span>
+            <strong className="insights-iaa-val">{fmtPct(iaa.micro_f1)}</strong>
+          </div>
+          <div className="insights-iaa-card">
+            <span className="insights-iaa-label">Cohen&apos;s Kappa (κ)</span>
+            <strong className="insights-iaa-val">
+              {fmtDec(iaa.cohen_kappa)}
+            </strong>
+          </div>
+          <div className="insights-iaa-card">
+            <span className="insights-iaa-label">
+              {lang === "en" ? "Label Agreement" : "Khớp kết luận"}
+            </span>
+            <strong className="insights-iaa-val">
+              {fmtPct(iaa.status_agreement)}
+            </strong>
+          </div>
+        </div>
+      )}
 
       <div className="insights-toolbar">
         <div className="insights-search-box">
@@ -123,6 +173,15 @@ export function ComparisonsTab({
                   </span>
                 </div>
                 <div>
+                  {pair.item.iaa && (
+                    <span
+                      className="insights-badge insights-iaa-pill"
+                      style={{ marginRight: 6 }}
+                    >
+                      IoU {(pair.item.iaa.mean_iou * 100).toFixed(0)}% · F1{" "}
+                      {(pair.item.iaa.f1 * 100).toFixed(0)}%
+                    </span>
+                  )}
                   {pair.hasDiff ? (
                     <span className="insights-badge insights-stage-draft">
                       Có chênh lệch số lượng

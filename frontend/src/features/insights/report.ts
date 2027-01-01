@@ -24,10 +24,39 @@ interface ComparisonSide {
   counts: Record<string, number>;
 }
 
+export interface PairIaaMetrics {
+  matched: number;
+  left_count: number;
+  right_count: number;
+  mean_iou: number;
+  f1: number;
+  status_agree: boolean | null;
+}
+
+export interface ClassIaaEntry {
+  cls: string;
+  left: number;
+  right: number;
+  matched: number;
+  f1: number;
+}
+
+export interface IaaSummary {
+  pair_count: number;
+  iou_threshold: number;
+  mean_iou: number | null;
+  micro_f1: number | null;
+  macro_f1: number | null;
+  cohen_kappa: number | null;
+  status_agreement: number | null;
+  per_class: ClassIaaEntry[];
+}
+
 export interface InsightComparison {
   id: string;
   left: ComparisonSide;
   right: ComparisonSide;
+  iaa?: PairIaaMetrics | null;
 }
 
 interface InsightAuditEntry {
@@ -44,6 +73,7 @@ export interface InsightsPayload {
   decisions: Record<string, number>;
   comparisons: InsightComparison[];
   audit: InsightAuditEntry[];
+  iaa?: IaaSummary | null;
 }
 
 export type AdminTab =
@@ -240,6 +270,7 @@ export function normalizeInsights(raw: unknown): InsightsPayload {
     .map((c) => {
       const leftRaw = isRecord(c.left) ? c.left : {};
       const rightRaw = isRecord(c.right) ? c.right : {};
+      const iaaRaw = isRecord(c.iaa) ? c.iaa : null;
       return {
         id: asString(c.id),
         left: {
@@ -250,8 +281,45 @@ export function normalizeInsights(raw: unknown): InsightsPayload {
           status: asString(rightRaw.status),
           counts: asNumberRecord(rightRaw.counts),
         },
+        iaa: iaaRaw
+          ? {
+              matched: asNumber(iaaRaw.matched),
+              left_count: asNumber(iaaRaw.left_count),
+              right_count: asNumber(iaaRaw.right_count),
+              mean_iou: asNumber(iaaRaw.mean_iou),
+              f1: asNumber(iaaRaw.f1),
+              status_agree:
+                typeof iaaRaw.status_agree === "boolean"
+                  ? iaaRaw.status_agree
+                  : null,
+            }
+          : null,
       };
     });
+
+  const optNum = (v: unknown): number | null =>
+    typeof v === "number" && Number.isFinite(v) ? v : null;
+  const iaaRaw = isRecord(raw.iaa) ? raw.iaa : null;
+  const iaa: IaaSummary | null = iaaRaw
+    ? {
+        pair_count: asNumber(iaaRaw.pair_count),
+        iou_threshold: asNumber(iaaRaw.iou_threshold) || 0.5,
+        mean_iou: optNum(iaaRaw.mean_iou),
+        micro_f1: optNum(iaaRaw.micro_f1),
+        macro_f1: optNum(iaaRaw.macro_f1),
+        cohen_kappa: optNum(iaaRaw.cohen_kappa),
+        status_agreement: optNum(iaaRaw.status_agreement),
+        per_class: Array.isArray(iaaRaw.per_class)
+          ? iaaRaw.per_class.filter(isRecord).map((c) => ({
+              cls: asString(c.cls),
+              left: asNumber(c.left),
+              right: asNumber(c.right),
+              matched: asNumber(c.matched),
+              f1: asNumber(c.f1),
+            }))
+          : [],
+      }
+    : null;
 
   const auditRaw = Array.isArray(raw.audit) ? raw.audit : [];
   const audit: InsightAuditEntry[] = auditRaw.filter(isRecord).map((a) => ({
@@ -268,6 +336,7 @@ export function normalizeInsights(raw: unknown): InsightsPayload {
     decisions,
     comparisons,
     audit,
+    iaa,
   };
 }
 

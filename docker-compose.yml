@@ -1,0 +1,35 @@
+services:
+  annotra:
+    build:
+      context: .
+      dockerfile: Dockerfile.selfhost
+    ports:
+      - "${ANNOTRA_PORT:-8000}:8000"
+    environment:
+      STUDIO_SELFHOST: "1"
+      STUDIO_ALLOWED_HOSTS: "${STUDIO_ALLOWED_HOSTS:-*}"
+      STUDIO_DB: "${STUDIO_DB:-sqlite:////data/annotra.sqlite}"
+      STUDIO_UPLOAD_DIR: "/data/uploads"
+      STUDIO_MANIFEST: ""
+      # Set STUDIO_DEMO=1 to pre-seed 3 sample CV projects & 1-click Demo Sandbox
+      STUDIO_DEMO: "${STUDIO_DEMO:-0}"
+    volumes:
+      - annotra_data:/data
+    restart: unless-stopped
+
+  # Optional PostgreSQL backend for larger teams:
+  #   STUDIO_DB=postgresql+psycopg://annotra:annotra@postgres:5432/annotra docker compose --profile postgres up -d
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["postgres"]
+    environment:
+      POSTGRES_DB: annotra
+      POSTGRES_USER: annotra
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-annotra}
+    volumes:
+      - annotra_pg:/var/lib/postgresql/data
+    restart: unless-stopped
+
+volumes:
+  annotra_data:
+  annotra_pg:

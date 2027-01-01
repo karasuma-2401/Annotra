@@ -304,6 +304,7 @@ export default function Insights({
                       hiddenComparisonsCount={hiddenComparisonsCount}
                       eligibleComparisons={eligibleComparisons}
                       comparisons={comparisons}
+                      iaa={data.iaa}
                     />
                   )}
 

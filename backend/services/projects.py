@@ -140,15 +140,26 @@ class ProjectManager:
         self._ensure_default_record()
 
     def _ensure_default_record(self):
+        has_legacy_items = bool(self.default_items)
         first_item = next(iter(self.default_items.values()), None)
-        ontology = first_item.get("ontology", "v2.1") if first_item else "v2.1"
-        has_real = bool(first_item and "real" in first_item.get("images", {}))
-        batch_name = (
-            first_item.get("batch")
-            if first_item and first_item.get("batch")
-            else "RescuePair (Default)"
-        )
-        schema = legacy_project_schema(ontology, has_real)
+        if has_legacy_items:
+            ontology = first_item.get("ontology", "v2.1") if first_item else "v2.1"
+            has_real = bool(first_item and "real" in first_item.get("images", {}))
+            batch_name = (
+                first_item.get("batch")
+                if first_item and first_item.get("batch")
+                else "RescuePair (Default)"
+            )
+            schema = legacy_project_schema(ontology, has_real)
+            tpl = "rescuepair_audit"
+            wf = "two_step"
+            desc = "Default manifest project"
+        else:
+            tpl = "object_detection"
+            wf = "single"
+            batch_name = "Starter Workspace"
+            desc = "Upload images or ZIP files to start annotating."
+            schema = dict(TEMPLATES["object_detection"]["schema"])
         p = projects_table.c
         with self.db.begin() as conn:
             exists = conn.scalar(sa.select(p.id).where(p.id == self.default_id))
@@ -157,12 +168,12 @@ class ProjectManager:
                     projects_table.insert().values(
                         id=self.default_id,
                         name=batch_name,
-                        description="Default manifest project",
-                        template="rescuepair_audit",
-                        workflow="two_step",
+                        description=desc,
+                        template=tpl,
+                        workflow=wf,
                         schema=schema,
                         created_at=time.time(),
-                        is_legacy=True,
+                        is_legacy=has_legacy_items,
                     )
                 )
 
@@ -177,7 +188,7 @@ class ProjectManager:
             else:
                 raise HTTPException(404, "Không tìm thấy dự án")
         meta_dict = dict(row)
-        if pid == self.default_id:
+        if pid == self.default_id and meta_dict.get("is_legacy"):
             return pid, meta_dict, self.default_items
         s = samples_table.c
         sample_rows = conn.execute(
@@ -232,7 +243,7 @@ class ProjectManager:
                 continue
             total = (
                 len(self.default_items)
-                if pid == self.default_id
+                if r["is_legacy"]
                 else int(db_counts.get(pid, 0))
             )
             needed = 1 if r["workflow"] == "single" else 2

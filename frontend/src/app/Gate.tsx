@@ -14,6 +14,8 @@ import { Brand } from "../shared/Brand";
 
 import { ThemeToggle } from "../shared/theme";
 
+import { LocaleToggle, useLocale } from "../shared/i18n";
+
 import {
   Loader2,
   ArrowRight,
@@ -21,12 +23,15 @@ import {
   Eye,
   EyeOff,
   Link2,
+  Sparkles,
 } from "lucide-react";
 
 import { Button } from "@radix-ui/themes";
 
 export function Gate({ children }: { children: React.ReactNode }) {
+  const { lang } = useLocale();
   const [stage, set] = useState("loading");
+  const [demoAvailable, setDemoAvailable] = useState(false);
   const [err, E] = useState("");
   const [busy, B] = useState(false);
   const [showPw, setShowPw] = useState(false);
@@ -71,6 +76,7 @@ export function Gate({ children }: { children: React.ReactNode }) {
 
     request("session")
       .then((r) => {
+        setDemoAvailable(!!r.demo);
         if (r.user) {
           Object.assign(identity, r.user);
           set(r.user.role === "admin" ? "admin" : "editor");
@@ -105,12 +111,20 @@ export function Gate({ children }: { children: React.ReactNode }) {
   const join = stage === "join";
   const loading = stage === "loading";
   const modeLabel = setup
-    ? "Thiết lập ban đầu"
+    ? lang === "en"
+      ? "Initial Setup"
+      : "Thiết lập ban đầu"
     : join
       ? fromLink
-        ? "Kích hoạt qua link mời"
-        : "Kích hoạt bằng mã mời"
-      : "Phiên làm việc";
+        ? lang === "en"
+          ? "Activate via Invite Link"
+          : "Kích hoạt qua link mời"
+        : lang === "en"
+          ? "Activate via Invite Code"
+          : "Kích hoạt bằng mã mời"
+      : lang === "en"
+        ? "Workspace Session"
+        : "Phiên làm việc";
 
   return (
     <div className="entry">
@@ -148,24 +162,43 @@ export function Gate({ children }: { children: React.ReactNode }) {
           <div className="gateway-head">
             <div className="gateway-top">
               <Brand />
-              <ThemeToggle />
+              <div
+                style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+              >
+                <LocaleToggle />
+                <ThemeToggle />
+              </div>
             </div>
             {!loading && <span className="entry-mode-tag">{modeLabel}</span>}
             <h2>
               {setup
-                ? "Tạo quản trị viên"
+                ? lang === "en"
+                  ? "Create Administrator"
+                  : "Tạo quản trị viên"
                 : join
-                  ? "Kích hoạt tài khoản"
-                  : "Đăng nhập"}
+                  ? lang === "en"
+                    ? "Activate Account"
+                    : "Kích hoạt tài khoản"
+                  : lang === "en"
+                    ? "Sign In"
+                    : "Đăng nhập"}
             </h2>
             <small>
               {setup
-                ? "Đặt mật khẩu cho tài khoản quản trị trên máy này."
+                ? lang === "en"
+                  ? "Set a password for the administrator account on this host."
+                  : "Đặt mật khẩu cho tài khoản quản trị trên máy này."
                 : join
                   ? fromLink
-                    ? "Đã điền sẵn thông tin mời. Bạn chỉ cần đặt mật khẩu để bắt đầu."
-                    : "Nhập mã mời hoặc dán trực tiếp link mời do quản trị viên gửi."
-                  : "Dùng tài khoản được cấp cho dự án."}
+                    ? lang === "en"
+                      ? "Your invite is pre-filled. Choose a password to begin."
+                      : "Đã điền sẵn thông tin mời. Bạn chỉ cần đặt mật khẩu để bắt đầu."
+                    : lang === "en"
+                      ? "Paste the invite code or invite link from your admin."
+                      : "Nhập mã mời hoặc dán trực tiếp link mời do quản trị viên gửi."
+                  : lang === "en"
+                    ? "Sign in with your workspace credentials."
+                    : "Dùng tài khoản được cấp cho dự án."}
             </small>
           </div>
 
@@ -197,7 +230,9 @@ export function Gate({ children }: { children: React.ReactNode }) {
                 )}
 
                 <div className="entry-field">
-                  <label htmlFor="rp-username">Tên tài khoản</label>
+                  <label htmlFor="rp-username">
+                    {lang === "en" ? "Username" : "Tên tài khoản"}
+                  </label>
                   {join ? (
                     <input
                       id="rp-username"
@@ -266,7 +301,13 @@ export function Gate({ children }: { children: React.ReactNode }) {
                 <div className="entry-field">
                   <div className="entry-label-row">
                     <label htmlFor="rp-password">
-                      {join || setup ? "Đặt mật khẩu" : "Mật khẩu"}
+                      {join || setup
+                        ? lang === "en"
+                          ? "Set password"
+                          : "Đặt mật khẩu"
+                        : lang === "en"
+                          ? "Password"
+                          : "Mật khẩu"}
                     </label>
                     {(join || setup) && (
                       <span
@@ -276,8 +317,12 @@ export function Gate({ children }: { children: React.ReactNode }) {
                         aria-live="polite"
                       >
                         {pwLen >= 12
-                          ? "Đủ độ dài"
-                          : "Còn thiếu " + (12 - pwLen) + " ký tự"}
+                          ? lang === "en"
+                            ? "Ready"
+                            : "Đủ độ dài"
+                          : lang === "en"
+                            ? `${12 - pwLen} more chars`
+                            : "Còn thiếu " + (12 - pwLen) + " ký tự"}
                       </span>
                     )}
                   </div>
@@ -290,7 +335,11 @@ export function Gate({ children }: { children: React.ReactNode }) {
                       autoComplete={
                         join || setup ? "new-password" : "current-password"
                       }
-                      placeholder="Tối thiểu 12 ký tự"
+                      placeholder={
+                        lang === "en"
+                          ? "Minimum 12 characters"
+                          : "Tối thiểu 12 ký tự"
+                      }
                       minLength={12}
                       maxLength={128}
                       required
@@ -320,9 +369,46 @@ export function Gate({ children }: { children: React.ReactNode }) {
                 disabled={busy}
               >
                 {busy && <Loader2 size={15} className="rp-spin" />}
-                {setup ? "Tạo tài khoản" : join ? "Kích hoạt" : "Đăng nhập"}
+                {setup
+                  ? lang === "en"
+                    ? "Create account"
+                    : "Tạo tài khoản"
+                  : join
+                    ? lang === "en"
+                      ? "Activate"
+                      : "Kích hoạt"
+                    : lang === "en"
+                      ? "Sign in"
+                      : "Đăng nhập"}
                 {!busy && <ArrowRight size={15} />}
               </Button>
+
+              {demoAvailable && !join && (
+                <button
+                  type="button"
+                  className="entry-demo-btn"
+                  disabled={busy}
+                  onClick={async () => {
+                    B(true);
+                    E("");
+                    try {
+                      await request("demo-login", {});
+                      new BroadcastChannel("rp-team").postMessage("change");
+                      location.reload();
+                    } catch (error) {
+                      E((error as Error).message);
+                      B(false);
+                    }
+                  }}
+                >
+                  <Sparkles size={14} aria-hidden="true" />
+                  <span>
+                    {lang === "en"
+                      ? "Try Interactive Demo Sandbox (3 CV Projects)"
+                      : "Trải nghiệm Demo Sandbox (3 dự án CV mẫu)"}
+                  </span>
+                </button>
+              )}
 
               {!setup && (
                 <div className="entry-nav">
@@ -340,7 +426,13 @@ export function Gate({ children }: { children: React.ReactNode }) {
                       setPwLen(0);
                     }}
                   >
-                    {join ? "Quay lại đăng nhập" : "Tôi có mã mời"}
+                    {join
+                      ? lang === "en"
+                        ? "Back to sign in"
+                        : "Quay lại đăng nhập"
+                      : lang === "en"
+                        ? "I have an invite code"
+                        : "Tôi có mã mời"}
                   </button>
                 </div>
               )}

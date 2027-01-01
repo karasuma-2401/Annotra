@@ -10,6 +10,7 @@ from argon2.exceptions import VerifyMismatchError
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field, SecretStr
 
+from backend.domain.iaa import aggregate_iaa
 from backend.domain.model import Draft, check, digest, merged_record, render
 from backend.domain.schema import check_dynamic, render_dynamic
 from backend.services.workflow import FORKS, current, register_workflow
@@ -153,11 +154,11 @@ def register_ops(
 
     def summary(d):
         return {
-            "status": d.get("status") or d.get("view"),
+            "status": d.get("status") or d.get("view") or "submitted",
             "counts": Counter(
                 b["cls"]
                 for b in d["boxes"]
-                if b["decision"] != "rejected" and b.get("valid", "true") == "true"
+                if b["decision"] != "rejected" and b.get("valid", "true") != "false"
             ),
         }
 
@@ -189,6 +190,7 @@ def register_ops(
                 )
             ]
         rows, comparisons, decisions = [], [], Counter()
+        iaa_pairs: list[tuple[str, dict, dict]] = []
         for key, it in pitems.items():
             job = assigned.get(key)
             a, b = (job.a, job.b) if job else ("", "")
@@ -228,6 +230,7 @@ def register_ops(
                     x["decision"] for x in left.data["boxes"] if x["source"] is not None
                 )
             if independent and left and right:
+                iaa_pairs.append((key, left.data, right.data))
                 comparisons.append(
                     {
                         "id": key,
@@ -235,6 +238,9 @@ def register_ops(
                         "right": summary(right.data),
                     }
                 )
+        per_sample_iaa, iaa_summary = aggregate_iaa(iaa_pairs)
+        for comp in comparisons:
+            comp["iaa"] = per_sample_iaa.get(comp["id"])
         return {
             "project": pid,
             "rows": rows,
@@ -242,6 +248,7 @@ def register_ops(
             "audit": logs,
             "decisions": decisions,
             "comparisons": comparisons,
+            "iaa": iaa_summary,
         }
 
     def build_release(req: Request):

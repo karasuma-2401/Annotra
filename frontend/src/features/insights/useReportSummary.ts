@@ -52,9 +52,11 @@ export function useReportSummary(data: InsightsPayload | null) {
   }, [rows]);
   const eligibleComparisons = useMemo(() => {
     return comparisons.filter(
-      (c) => isSideComplete(c.left.status) && isSideComplete(c.right.status),
+      (c) =>
+        (isSideComplete(c.left.status) && isSideComplete(c.right.status)) ||
+        rowById.get(c.id)?.stage === "done",
     );
-  }, [comparisons]);
+  }, [comparisons, rowById]);
   const hiddenComparisonsCount =
     comparisons.length - eligibleComparisons.length;
   const eligibleComparisonById = useMemo(() => {

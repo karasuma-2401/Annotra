@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from backend.api.activity import register_activity, returned_tasks
-from backend.api.team import audit, jobs, register
+from backend.api.team import accounts, audit, jobs, ph, register
 from backend.domain.model import Draft, check, classes, digest, load_project, render
 from backend.domain.schema import (
     check_dynamic,
@@ -20,23 +20,39 @@ from backend.domain.schema import (
 )
 from backend.infrastructure.database import studio_engine
 from backend.infrastructure.storage import Bucket, LocalImageStore, cloud_config
+from backend.services.demo_seed import ensure_demo_sandbox
 from backend.services.projects import ProjectManager
 from backend.services.workflow import append_draft, current, notice, review_data, trail
 
 host = cloud_config()
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+extra_hosts = [
+    h.strip()
+    for h in os.getenv("STUDIO_ALLOWED_HOSTS", "").split(",")
+    if h.strip()
+]
+allowed_hosts = (
+    [host]
+    if host
+    else extra_hosts
+    if extra_hosts
+    else ["localhost", "127.0.0.1", "testserver"]
+)
 app.add_middleware(
     TrustedHostMiddleware,
-    allowed_hosts=[host] if host else ["localhost", "127.0.0.1", "testserver"],
+    allowed_hosts=allowed_hosts,
 )
 manifest = Path(os.getenv("STUDIO_MANIFEST", "private/fixture/manifest.json"))
 bucket = Bucket() if host else None
 upload_store = bucket or LocalImageStore(
     Path(os.getenv("STUDIO_UPLOAD_DIR", "private/uploads"))
 )
-project, items = (
-    bucket.project(os.environ["STUDIO_PROJECT"]) if bucket else load_project(manifest)
-)
+if bucket:
+    project, items = bucket.project(os.environ["STUDIO_PROJECT"])
+elif manifest.is_file():
+    project, items = load_project(manifest)
+else:
+    project, items = "workspace", {}
 
 
 db = studio_engine(os.getenv("STUDIO_DB", "sqlite:///private/team.sqlite"))
@@ -56,6 +72,8 @@ c = events.c
 projects = ProjectManager(db, project, items, upload_store)
 actor_dependency = register(app, db, project, items, events, host, projects=projects)
 j = jobs.c
+if os.getenv("STUDIO_DEMO") == "1" and not host:
+    ensure_demo_sandbox(db, projects, accounts, jobs, ph)
 
 
 def resolve_project(conn, req: Request | None = None):
