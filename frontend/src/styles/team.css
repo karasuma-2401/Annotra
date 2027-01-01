@@ -600,8 +600,8 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 308px minmax(0, 1fr);
-  gap: 14px;
+  grid-template-columns: var(--people-w, 308px) 12px minmax(0, 1fr);
+  gap: 0;
   padding: 14px 20px 16px;
 }
 
@@ -2091,7 +2091,7 @@
 
 @media (min-width: 1500px) {
   .split {
-    grid-template-columns: 332px minmax(0, 1fr);
+    grid-template-columns: var(--people-w, 332px) 12px minmax(0, 1fr);
   }
 }
 
@@ -2104,8 +2104,8 @@
     padding: 7px 16px 2px;
   }
   .split {
-    grid-template-columns: 276px minmax(0, 1fr);
-    gap: 12px;
+    grid-template-columns: var(--people-w, 276px) 12px minmax(0, 1fr);
+    gap: 0;
     padding: 10px 16px 12px;
   }
   .desk th,
@@ -2163,7 +2163,7 @@
 
 @media (max-width: 960px) {
   .split {
-    grid-template-columns: 256px minmax(0, 1fr);
+    grid-template-columns: var(--people-w, 256px) minmax(0, 1fr);
     padding: 10px 12px 12px;
     gap: 10px;
   }

@@ -311,7 +311,7 @@ export function UploadDatasetModal({
               {isPair
                 ? lang === "en"
                   ? "Drop PNG/JPEG/WEBP images or a .zip archive. Pair files as name_before.png & name_after.png (or before/ and after/ folders)."
-                  : "Kéo thả ảnh PNG/JPEG/WEBP hoặc file .zip. Đặt tên cặp dạng ten_before.png & ten_after.png (hoặc thư mục before/ và after/)."
+                  : "Kéo thả ảnh PNG/JPEG/WEBP hoặc file .zip. Đặt tên cặp dạng ten_before.png và ten_after.png (hoặc thư mục before/ và after/)."
                 : lang === "en"
                   ? "Drop PNG/JPEG/WEBP images or a .zip archive (up to 500 images per batch)."
                   : "Kéo thả nhiều ảnh PNG/JPEG/WEBP hoặc file .zip (tối đa 500 ảnh/lần)."}
@@ -727,10 +727,12 @@ export function CreateProjectModal({
             </h3>
             <div className="proj-stepper">
               {[
-                lang === "en" ? "1. Template & Workflow" : "1. Mẫu & Quy trình",
+                lang === "en"
+                  ? "1. Template & Workflow"
+                  : "1. Mẫu và Quy trình",
                 lang === "en"
                   ? "2. Classes & Attributes"
-                  : "2. Lớp & Thuộc tính",
+                  : "2. Lớp và Thuộc tính",
                 lang === "en" ? "3. Upload Dataset" : "3. Tải dữ liệu",
               ].map((label, idx) => (
                 <span
@@ -833,7 +835,7 @@ export function CreateProjectModal({
                     ],
                     [
                       "two_step",
-                      lang === "en" ? "2-Step Review" : "2 bước (Gán & Duyệt)",
+                      lang === "en" ? "2-Step Review" : "2 bước (Gán và Duyệt)",
                       lang === "en"
                         ? "Annotator labels, Reviewer verifies or returns."
                         : "Người 1 gán, Người 2 duyệt hoặc trả về sửa.",
@@ -1577,7 +1579,7 @@ export function ProjectSettingsModal({
                         "two_step",
                         lang === "en"
                           ? "2-Step Review"
-                          : "2 bước (Gán & Duyệt)",
+                          : "2 bước (Gán và Duyệt)",
                         lang === "en"
                           ? "Annotator + Reviewer."
                           : "Người 1 gán, Người 2 duyệt.",
@@ -1587,7 +1589,7 @@ export function ProjectSettingsModal({
                         lang === "en" ? "Consensus" : "Độc lập (IAA)",
                         lang === "en"
                           ? "2 blind annotators + IAA."
-                          : "2 người gán mù & tính IAA.",
+                          : "2 người gán mù và tính IAA.",
                       ],
                     ] as const
                   ).map(([id, title, desc]) => (

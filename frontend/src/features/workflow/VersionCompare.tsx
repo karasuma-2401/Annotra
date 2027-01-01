@@ -1149,7 +1149,7 @@ export function VersionCompare({
                       : entry.kind === "unchanged"
                         ? "Giữ nguyên"
                         : entry.classChanged && entry.coordChanged
-                          ? "Đổi nhãn & tọa độ"
+                          ? "Đổi nhãn và tọa độ"
                           : entry.classChanged
                             ? "Đổi nhãn"
                             : "Đổi tọa độ";

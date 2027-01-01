@@ -33,6 +33,8 @@ import { type SampleComment } from "../projects/types";
 
 import { useProUi } from "../../shared/ProUi";
 
+import { ResizeHandle, useLayoutSizes } from "../../shared/ResizeHandle";
+
 import { identity, request } from "../../shared/session";
 
 import { useLocale } from "../../shared/i18n";
@@ -139,6 +141,12 @@ type Props = {
 export function Editor(p: Props) {
   const { t: tr, lang } = useLocale();
   const { toast } = useProUi();
+  const {
+    sizes: layoutSizes,
+    setPanel: setLayoutPanel,
+    resetPanel: resetLayoutPanel,
+  } = useLayoutSizes();
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const [t, T] = useState<Task>();
   const [d, D] = useState<Draft>();
   const [urls, U] = useState<Record<string, string>>(() => {
@@ -1315,8 +1323,8 @@ export function Editor(p: Props) {
     { keys: ["Esc"], label: "Thoát phóng riêng, bỏ chọn, về chế độ Chọn" },
     { keys: ["Ctrl", "Z"], label: "Hoàn tác" },
     { keys: ["Ctrl", "Y"], label: "Làm lại (hoặc Ctrl + Shift + Z)" },
-    { keys: ["Ctrl", "Enter"], label: "Nộp & tiếp" },
-    { keys: ["?"], label: "Mở / đóng bảng phím tắt & hướng dẫn" },
+    { keys: ["Ctrl", "Enter"], label: "Nộp và tiếp" },
+    { keys: ["?"], label: "Mở / đóng bảng phím tắt và hướng dẫn" },
     { keys: ["Cuộn chuột"], label: "Thu phóng tại vị trí con trỏ" },
     { keys: ["Space / Shift + kéo"], label: "Kéo ảnh (hoặc nút giữa chuột)" },
   ];
@@ -1371,7 +1379,7 @@ export function Editor(p: Props) {
               : "Chưa chọn",
           detail: real
             ? 'Chọn mục "Góc nhìn" cho mẫu ảnh thật.'
-            : 'Nhấn "Xem yêu cầu & kết luận", đọc yêu cầu và chọn "Kết quả sinh".',
+            : 'Nhấn "Xem yêu cầu và kết luận", đọc yêu cầu và chọn "Kết quả sinh".',
         },
         ...(t.step === "reviewed"
           ? [
@@ -1391,7 +1399,7 @@ export function Editor(p: Props) {
           title: "Đồng bộ trước khi nộp",
           badge: !saveIssue ? "Sẵn sàng" : "Cần xử lý",
           detail:
-            'Kiểm tra thanh trạng thái không còn lỗi lưu hoặc xung đột phiên bản rồi nhấn "Nộp & tiếp".',
+            'Kiểm tra thanh trạng thái không còn lỗi lưu hoặc xung đột phiên bản rồi nhấn "Nộp và tiếp".',
         },
       ]
     : [
@@ -2238,7 +2246,7 @@ export function Editor(p: Props) {
             </nav>
           )}
 
-          <div className="stage">
+          <div className="stage" ref={stageRef}>
             {paused ? (
               <div className="stage-pause">
                 <Pause size={22} />
@@ -2269,81 +2277,116 @@ export function Editor(p: Props) {
                 fillOpacity={display.fillOpacity}
               />
             ) : (
-              sides
-                .filter((side) => !focus || focus === side)
-                .map((side) => (
-                  <Viewer
-                    key={side}
-                    name={side}
-                    url={urls[side]}
-                    size={t.sizes[side]}
-                    boxes={
-                      isClassification
-                        ? []
-                        : d.boxes.filter(
-                            (b) => b.side === side && b.decision !== "rejected",
-                          )
-                    }
-                    selected={sel}
-                    hovered={hoveredId}
-                    focusDim={focusDim}
-                    hiddenClasses={hiddenClasses}
-                    minConfidence={minConfidence}
-                    drawShape={drawShape}
-                    showDiff={showDiff && t.step === "reviewed"}
-                    diffById={step1Diff.byId}
-                    removedBoxes={step1Diff.removed.filter(
-                      (b) => b.side === side,
+              (() => {
+                const visibleSides = sides.filter(
+                  (side) => !focus || focus === side,
+                );
+                const splitPair = visibleSides.length === 2;
+                return visibleSides.map((side, sIdx) => (
+                  <React.Fragment key={side}>
+                    {splitPair && sIdx === 1 && (
+                      <ResizeHandle
+                        ariaLabel={
+                          lang === "en"
+                            ? "Resize Before/After split"
+                            : "Thay đổi tỷ lệ chia ảnh Trước / Sau"
+                        }
+                        value={layoutSizes.pairSplit}
+                        min={25}
+                        max={75}
+                        mode="percent"
+                        containerRef={stageRef}
+                        onChange={(v) => setLayoutPanel("pairSplit", v)}
+                        onReset={() => resetLayoutPanel("pairSplit")}
+                      />
                     )}
-                    classes={t.classes}
-                    classColors={classColors}
-                    disableDrawing={isClassification}
-                    grid={grid}
-                    crosshair={crosshair}
-                    imageFilter={imageFilter}
-                    fillOpacity={display.fillOpacity}
-                    lockedIds={lockedIds}
-                    onToggleLock={toggleBoxLock}
-                    comments={comments}
-                    pinMode={pinMode}
-                    activeCommentId={activeCommentId}
-                    onPlacePin={(xNorm, yNorm) => {
-                      setPendingPin({ side, x: xNorm, y: yNorm });
-                      if (!p.right) p.inspector();
-                      setInspTab("comments");
-                    }}
-                    onSelectComment={(cid) => {
-                      setActiveCommentId(cid);
-                      if (!p.right) p.inspector();
-                      setInspTab("comments");
-                    }}
-                    samMode={samMode}
-                    samPreview={samDraft?.side === side ? samSimplified : null}
-                    onSamClick={(xNorm, yNorm) =>
-                      void handleSamClick(side, xNorm, yNorm)
-                    }
-                    show={show}
-                    focus={!!focus}
-                    expand={() => Z(focus ? "" : side)}
-                    cam={cam[side] || base}
-                    view={(v) => view(side, v)}
-                    mode={isClassification ? "pan" : mode}
-                    spacePan={spacePan}
-                    pick={(id) => {
-                      S(id);
-                      if (id) setInspTab("objects");
-                    }}
-                    onHover={setHoveredId}
-                    edit={(id, xy) => edit(side, id, xy)}
-                    onEditShape={(id, payload) => editShape(side, id, payload)}
-                    onQuickAccept={(box) => acceptBox(box)}
-                    onQuickRemove={(box) => removeBox(box)}
-                    onQuickClass={(box, nextCls) =>
-                      patchBox(box, { cls: nextCls })
-                    }
-                    readonly={frozen}
-                  />
-                ))
+                    <Viewer
+                      name={side}
+                      style={
+                        splitPair
+                          ? sIdx === 0
+                            ? {
+                                flex: `0 0 calc(${layoutSizes.pairSplit}% - 5px)`,
+                              }
+                            : { flex: "1 1 0" }
+                          : undefined
+                      }
+                      url={urls[side]}
+                      size={t.sizes[side]}
+                      boxes={
+                        isClassification
+                          ? []
+                          : d.boxes.filter(
+                              (b) =>
+                                b.side === side && b.decision !== "rejected",
+                            )
+                      }
+                      selected={sel}
+                      hovered={hoveredId}
+                      focusDim={focusDim}
+                      hiddenClasses={hiddenClasses}
+                      minConfidence={minConfidence}
+                      drawShape={drawShape}
+                      showDiff={showDiff && t.step === "reviewed"}
+                      diffById={step1Diff.byId}
+                      removedBoxes={step1Diff.removed.filter(
+                        (b) => b.side === side,
+                      )}
+                      classes={t.classes}
+                      classColors={classColors}
+                      disableDrawing={isClassification}
+                      grid={grid}
+                      crosshair={crosshair}
+                      imageFilter={imageFilter}
+                      fillOpacity={display.fillOpacity}
+                      lockedIds={lockedIds}
+                      onToggleLock={toggleBoxLock}
+                      comments={comments}
+                      pinMode={pinMode}
+                      activeCommentId={activeCommentId}
+                      onPlacePin={(xNorm, yNorm) => {
+                        setPendingPin({ side, x: xNorm, y: yNorm });
+                        if (!p.right) p.inspector();
+                        setInspTab("comments");
+                      }}
+                      onSelectComment={(cid) => {
+                        setActiveCommentId(cid);
+                        if (!p.right) p.inspector();
+                        setInspTab("comments");
+                      }}
+                      samMode={samMode}
+                      samPreview={
+                        samDraft?.side === side ? samSimplified : null
+                      }
+                      onSamClick={(xNorm, yNorm) =>
+                        void handleSamClick(side, xNorm, yNorm)
+                      }
+                      show={show}
+                      focus={!!focus}
+                      expand={() => Z(focus ? "" : side)}
+                      cam={cam[side] || base}
+                      view={(v) => view(side, v)}
+                      mode={isClassification ? "pan" : mode}
+                      spacePan={spacePan}
+                      pick={(id) => {
+                        S(id);
+                        if (id) setInspTab("objects");
+                      }}
+                      onHover={setHoveredId}
+                      edit={(id, xy) => edit(side, id, xy)}
+                      onEditShape={(id, payload) =>
+                        editShape(side, id, payload)
+                      }
+                      onQuickAccept={(box) => acceptBox(box)}
+                      onQuickRemove={(box) => removeBox(box)}
+                      onQuickClass={(box, nextCls) =>
+                        patchBox(box, { cls: nextCls })
+                      }
+                      readonly={frozen}
+                    />
+                  </React.Fragment>
+                ));
+              })()
             )}
           </div>
         </div>
@@ -2617,160 +2660,179 @@ export function Editor(p: Props) {
       </article>
 
       {p.right && (
-        <aside className="inspector">
-          <div
-            className="insp-tabs"
-            role="tablist"
-            aria-label="Bảng thuộc tính"
+        <>
+          <ResizeHandle
+            ariaLabel={
+              lang === "en"
+                ? "Resize right inspector panel"
+                : "Thay đổi độ rộng bảng thuộc tính bên phải"
+            }
+            value={layoutSizes.inspector}
+            min={248}
+            max={540}
+            invert
+            onChange={(v) => setLayoutPanel("inspector", v)}
+            onReset={() => resetLayoutPanel("inspector")}
+          />
+          <aside
+            className="inspector"
+            style={{ flexBasis: `${layoutSizes.inspector}px` }}
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={inspTab === "objects"}
-              className={
-                "insp-tab" + (inspTab === "objects" ? " is-active" : "")
-              }
-              onClick={() => setInspTab("objects")}
+            <div
+              className="insp-tabs"
+              role="tablist"
+              aria-label="Bảng thuộc tính"
             >
-              <span>
-                {isClassification ? tr("classField") : tr("tabObjects")}
-              </span>
-              <span
-                className={"insp-tab-badge" + (pending > 0 ? " is-warn" : "")}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={inspTab === "objects"}
+                className={
+                  "insp-tab" + (inspTab === "objects" ? " is-active" : "")
+                }
+                onClick={() => setInspTab("objects")}
               >
-                {isClassification
-                  ? (d.labels ?? []).length
-                  : pending > 0
-                    ? `${pending} ${tr("pendingCount")}`
-                    : activeBoxes.length}
-              </span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={inspTab === "summary"}
-              className={
-                "insp-tab" + (inspTab === "summary" ? " is-active" : "")
-              }
-              onClick={() => setInspTab("summary")}
-            >
-              <span>{tr("tabSummary")}</span>
-              {summaryMissing && !locked && (
-                <span className="insp-tab-dot" aria-hidden="true" />
-              )}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={inspTab === "comments"}
-              className={
-                "insp-tab" + (inspTab === "comments" ? " is-active" : "")
-              }
-              onClick={() => setInspTab("comments")}
-            >
-              <span>{lang === "en" ? "Notes" : "Ghi chú"}</span>
-              {(openCommentsCount > 0 || sampleTags.length > 0) && (
-                <span
-                  className={
-                    "insp-tab-badge" + (openCommentsCount > 0 ? " is-warn" : "")
-                  }
-                >
-                  {openCommentsCount || sampleTags.length}
+                <span>
+                  {isClassification ? tr("classField") : tr("tabObjects")}
                 </span>
-              )}
-            </button>
-          </div>
+                <span
+                  className={"insp-tab-badge" + (pending > 0 ? " is-warn" : "")}
+                >
+                  {isClassification
+                    ? (d.labels ?? []).length
+                    : pending > 0
+                      ? `${pending} ${tr("pendingCount")}`
+                      : activeBoxes.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={inspTab === "summary"}
+                className={
+                  "insp-tab" + (inspTab === "summary" ? " is-active" : "")
+                }
+                onClick={() => setInspTab("summary")}
+              >
+                <span>{tr("tabSummary")}</span>
+                {summaryMissing && !locked && (
+                  <span className="insp-tab-dot" aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={inspTab === "comments"}
+                className={
+                  "insp-tab" + (inspTab === "comments" ? " is-active" : "")
+                }
+                onClick={() => setInspTab("comments")}
+              >
+                <span>{lang === "en" ? "Notes" : "Ghi chú"}</span>
+                {(openCommentsCount > 0 || sampleTags.length > 0) && (
+                  <span
+                    className={
+                      "insp-tab-badge" +
+                      (openCommentsCount > 0 ? " is-warn" : "")
+                    }
+                  >
+                    {openCommentsCount || sampleTags.length}
+                  </span>
+                )}
+              </button>
+            </div>
 
-          {inspTab === "objects" ? (
-            isClassification ? (
-              <ClassificationPanel
+            {inspTab === "objects" ? (
+              isClassification ? (
+                <ClassificationPanel
+                  task={t}
+                  draft={d}
+                  frozen={frozen}
+                  onToggleLabel={toggleClassificationLabel}
+                />
+              ) : (
+                <ObjectInspector
+                  task={t}
+                  draft={d}
+                  selectedId={sel}
+                  hoveredId={hoveredId}
+                  activeClass={cls}
+                  hiddenClasses={hiddenClasses}
+                  lockedIds={lockedIds}
+                  onToggleLock={toggleBoxLock}
+                  minConfidence={minConfidence}
+                  onMinConfidenceChange={setMinConfidence}
+                  frozen={frozen}
+                  onSelect={(id, side) => {
+                    S(id);
+                    modeSet("select");
+                    if (focus) Z(side);
+                  }}
+                  onHover={setHoveredId}
+                  onPickClass={(name) => {
+                    C(name);
+                    modeSet("draw");
+                    H(true);
+                    S("");
+                  }}
+                  onToggleClassVisibility={toggleClassVisibility}
+                  onAcceptProposal={() => {
+                    if (o) acceptBox(o);
+                  }}
+                  onDuplicate={() => {
+                    if (o)
+                      editShape(o.side, "", {
+                        xy: o.xy,
+                        shape: o.shape || "bbox",
+                        points: o.points,
+                        angle: o.angle,
+                      });
+                  }}
+                  onRemove={remove}
+                  onPatch={patch}
+                />
+              )
+            ) : inspTab === "summary" ? (
+              <SampleSummary
                 task={t}
                 draft={d}
+                real={real}
+                prompt={prompt}
                 frozen={frozen}
-                onToggleLabel={toggleClassificationLabel}
+                onChange={(next) => change(next)}
+                onRevealPrompt={async () => {
+                  try {
+                    P(await api("/instruction/" + encodeURIComponent(t.id)));
+                    change({ ...latest.current!, revealed: true });
+                  } catch (e) {
+                    M(String(e));
+                  }
+                }}
               />
             ) : (
-              <ObjectInspector
-                task={t}
-                draft={d}
-                selectedId={sel}
-                hoveredId={hoveredId}
-                activeClass={cls}
-                hiddenClasses={hiddenClasses}
-                lockedIds={lockedIds}
-                onToggleLock={toggleBoxLock}
-                minConfidence={minConfidence}
-                onMinConfidenceChange={setMinConfidence}
-                frozen={frozen}
-                onSelect={(id, side) => {
-                  S(id);
-                  modeSet("select");
-                  if (focus) Z(side);
+              <CommentsTagsPane
+                tags={sampleTags}
+                comments={comments}
+                pinMode={pinMode}
+                pendingPin={pendingPin}
+                activeCommentId={activeCommentId}
+                currentUser={identity.name}
+                isAdmin={identity.role === "admin"}
+                busy={busy}
+                onTogglePinMode={() => setPinMode((v) => !v)}
+                onCancelPendingPin={() => setPendingPin(null)}
+                onAddComment={handleAddComment}
+                onToggleResolve={handleToggleResolveComment}
+                onDeleteComment={handleDeleteComment}
+                onSelectComment={(cm) => {
+                  setActiveCommentId(cm.id);
+                  if (focus && cm.side !== focus) Z(cm.side);
                 }}
-                onHover={setHoveredId}
-                onPickClass={(name) => {
-                  C(name);
-                  modeSet("draw");
-                  H(true);
-                  S("");
-                }}
-                onToggleClassVisibility={toggleClassVisibility}
-                onAcceptProposal={() => {
-                  if (o) acceptBox(o);
-                }}
-                onDuplicate={() => {
-                  if (o)
-                    editShape(o.side, "", {
-                      xy: o.xy,
-                      shape: o.shape || "bbox",
-                      points: o.points,
-                      angle: o.angle,
-                    });
-                }}
-                onRemove={remove}
-                onPatch={patch}
+                onUpdateTags={handleUpdateTags}
               />
-            )
-          ) : inspTab === "summary" ? (
-            <SampleSummary
-              task={t}
-              draft={d}
-              real={real}
-              prompt={prompt}
-              frozen={frozen}
-              onChange={(next) => change(next)}
-              onRevealPrompt={async () => {
-                try {
-                  P(await api("/instruction/" + encodeURIComponent(t.id)));
-                  change({ ...latest.current!, revealed: true });
-                } catch (e) {
-                  M(String(e));
-                }
-              }}
-            />
-          ) : (
-            <CommentsTagsPane
-              tags={sampleTags}
-              comments={comments}
-              pinMode={pinMode}
-              pendingPin={pendingPin}
-              activeCommentId={activeCommentId}
-              currentUser={identity.name}
-              isAdmin={identity.role === "admin"}
-              busy={busy}
-              onTogglePinMode={() => setPinMode((v) => !v)}
-              onCancelPendingPin={() => setPendingPin(null)}
-              onAddComment={handleAddComment}
-              onToggleResolve={handleToggleResolveComment}
-              onDeleteComment={handleDeleteComment}
-              onSelectComment={(cm) => {
-                setActiveCommentId(cm.id);
-                if (focus && cm.side !== focus) Z(cm.side);
-              }}
-              onUpdateTags={handleUpdateTags}
-            />
-          )}
-        </aside>
+            )}
+          </aside>
+        </>
       )}
       <GuidelinesDrawer
         open={guidelinesOpen}

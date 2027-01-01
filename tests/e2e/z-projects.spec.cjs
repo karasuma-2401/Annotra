@@ -84,7 +84,7 @@ test("multi-project wizard, web image upload, 1-step assignment, and classificat
   await page.keyboard.press("1");
   await expect(page.locator(".clf-btn.is-selected")).toHaveCount(1);
   await page.screenshot({ path: "private/project-classification.png" });
-  await page.getByRole("button", { name: "Nộp & tiếp" }).click();
+  await page.getByRole("button", { name: "Nộp và tiếp" }).click();
   await expect(page.getByRole("button", { name: "Đã nộp" })).toBeVisible();
 
   // Clean up test project via admin so remaining tests see the default state

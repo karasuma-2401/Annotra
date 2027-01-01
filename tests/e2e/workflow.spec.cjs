@@ -12,9 +12,9 @@ test("review and handoff", async ({ page }) => {
   await page.getByLabel("Che khuất").selectOption("none");
   await page.getByRole("tab", { name: "Tổng kết" }).click();
   await page.getByRole("checkbox").check();
-  await page.getByRole("button", { name: "Xem yêu cầu & kết luận" }).click();
+  await page.getByRole("button", { name: "Xem yêu cầu và kết luận" }).click();
   await page.getByLabel("Kết quả sinh").selectOption("valid");
-  await page.getByRole("button", { name: "Nộp & tiếp" }).click();
+  await page.getByRole("button", { name: "Nộp và tiếp" }).click();
   await expect(page.locator(".task-id")).not.toHaveText("R2561");
   await page.getByText("Đăng xuất").click();
   await page.locator(".gateway input").first().waitFor();

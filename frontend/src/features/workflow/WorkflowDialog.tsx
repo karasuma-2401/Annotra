@@ -332,7 +332,7 @@ export function WorkflowDialog({
               onClick={() => setActiveTab("workflow")}
             >
               <History size={13} aria-hidden="true" />
-              <span>Thao tác & lịch sử</span>
+              <span>Thao tác và lịch sử</span>
             </button>
             <button
               ref={cmpTabRef}

@@ -48,9 +48,15 @@ import { download } from "../shared/download";
 import { AccountTools } from "../features/account/AccountTools";
 
 import { Editor } from "../features/editor/Editor";
+import { ResizeHandle, useLayoutSizes } from "../shared/ResizeHandle";
 
 export function App() {
-  const { t } = useLocale();
+  const { t, lang } = useLocale();
+  const {
+    sizes: layoutSizes,
+    setPanel: setLayoutPanel,
+    resetPanel: resetLayoutPanel,
+  } = useLayoutSizes();
   const actor = identity.name;
   const [tasks, list] = useState<Job[]>([]);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
@@ -315,113 +321,132 @@ export function App() {
 
       <main className="app-main">
         {left && (
-          <aside className="queue">
-            <div className="panel-head">
-              <h3>{t("queue")}</h3>
-              <span className="panel-count push">{tasks.length}</span>
-            </div>
-            {tasks.length > 0 && (
-              <div className="queue-progress" aria-hidden="true">
-                {completed > 0 && (
-                  <span
-                    className="queue-progress-seg is-done"
-                    style={{ width: `${(completed / tasks.length) * 100}%` }}
-                  />
-                )}
-                {returnedActive > 0 && (
-                  <span
-                    className="queue-progress-seg is-returned"
-                    style={{
-                      width: `${(returnedActive / tasks.length) * 100}%`,
-                    }}
-                  />
-                )}
-                {draftClean > 0 && (
-                  <span
-                    className="queue-progress-seg is-draft"
-                    style={{ width: `${(draftClean / tasks.length) * 100}%` }}
-                  />
-                )}
+          <>
+            <aside
+              className="queue"
+              style={{ flexBasis: `${layoutSizes.queue}px` }}
+            >
+              <div className="panel-head">
+                <h3>{t("queue")}</h3>
+                <span className="panel-count push">{tasks.length}</span>
               </div>
-            )}
-            <div className="queue-controls">
-              <div className="search-box">
-                <Search aria-hidden="true" />
-                <input
-                  placeholder={t("searchPlaceholder")}
-                  aria-label={t("searchAria")}
-                  value={query}
-                  onChange={(e) => search(e.target.value)}
-                />
-                {query && (
+              {tasks.length > 0 && (
+                <div className="queue-progress" aria-hidden="true">
+                  {completed > 0 && (
+                    <span
+                      className="queue-progress-seg is-done"
+                      style={{ width: `${(completed / tasks.length) * 100}%` }}
+                    />
+                  )}
+                  {returnedActive > 0 && (
+                    <span
+                      className="queue-progress-seg is-returned"
+                      style={{
+                        width: `${(returnedActive / tasks.length) * 100}%`,
+                      }}
+                    />
+                  )}
+                  {draftClean > 0 && (
+                    <span
+                      className="queue-progress-seg is-draft"
+                      style={{ width: `${(draftClean / tasks.length) * 100}%` }}
+                    />
+                  )}
+                </div>
+              )}
+              <div className="queue-controls">
+                <div className="search-box">
+                  <Search aria-hidden="true" />
+                  <input
+                    placeholder={t("searchPlaceholder")}
+                    aria-label={t("searchAria")}
+                    value={query}
+                    onChange={(e) => search(e.target.value)}
+                  />
+                  {query && (
+                    <button
+                      type="button"
+                      className="search-clear"
+                      aria-label={t("clearSearch")}
+                      onClick={() => search("")}
+                    >
+                      <X aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+                <select
+                  aria-label={t("filterAria")}
+                  value={filter}
+                  onChange={(e) => F(e.target.value)}
+                >
+                  <option value="all">{t("filterAll")}</option>
+                  <option value="todo">{t("filterTodo")}</option>
+                  <option value="draft">{t("filterDraft")}</option>
+                  <option value="done">{t("filterDone")}</option>
+                </select>
+              </div>
+              <div className="queue-list">
+                {filteredTasks.map((job) => (
                   <button
                     type="button"
-                    className="search-clear"
-                    aria-label={t("clearSearch")}
-                    onClick={() => search("")}
+                    key={job.id}
+                    onClick={() => void go(job.id)}
+                    aria-current={current === job.id ? "true" : undefined}
+                    className={
+                      "queue-item" +
+                      (current === job.id ? " active" : "") +
+                      (job.returned && job.state !== "done"
+                        ? " is-returned"
+                        : "")
+                    }
                   >
-                    <X aria-hidden="true" />
+                    <span
+                      className={"state-dot " + job.state}
+                      aria-hidden="true"
+                    />
+                    <span className="queue-id" title={job.id}>
+                      {job.id}
+                    </span>
+                    {job.returned && (
+                      <span
+                        className="ws-returned-pill"
+                        title={t("returnedTitle")}
+                      >
+                        {t("returnedPill")}
+                      </span>
+                    )}
+                    <small className="queue-mode">
+                      {job.review
+                        ? t("modeStep2")
+                        : job.mode === "independent"
+                          ? t("modeIndependent")
+                          : job.mode === "assisted"
+                            ? t("modeAssisted")
+                            : t("modeBlank")}
+                    </small>
                   </button>
+                ))}
+                {!filteredTasks.length && (
+                  <div className="queue-empty">{t("noMatchingSamples")}</div>
                 )}
               </div>
-              <select
-                aria-label={t("filterAria")}
-                value={filter}
-                onChange={(e) => F(e.target.value)}
-              >
-                <option value="all">{t("filterAll")}</option>
-                <option value="todo">{t("filterTodo")}</option>
-                <option value="draft">{t("filterDraft")}</option>
-                <option value="done">{t("filterDone")}</option>
-              </select>
-            </div>
-            <div className="queue-list">
-              {filteredTasks.map((job) => (
-                <button
-                  type="button"
-                  key={job.id}
-                  onClick={() => void go(job.id)}
-                  aria-current={current === job.id ? "true" : undefined}
-                  className={
-                    "queue-item" +
-                    (current === job.id ? " active" : "") +
-                    (job.returned && job.state !== "done" ? " is-returned" : "")
-                  }
-                >
-                  <span
-                    className={"state-dot " + job.state}
-                    aria-hidden="true"
-                  />
-                  <span className="queue-id" title={job.id}>
-                    {job.id}
-                  </span>
-                  {job.returned && (
-                    <span
-                      className="ws-returned-pill"
-                      title={t("returnedTitle")}
-                    >
-                      {t("returnedPill")}
-                    </span>
-                  )}
-                  <small className="queue-mode">
-                    {job.review
-                      ? t("modeStep2")
-                      : job.mode === "independent"
-                        ? t("modeIndependent")
-                        : job.mode === "assisted"
-                          ? t("modeAssisted")
-                          : t("modeBlank")}
-                  </small>
-                </button>
-              ))}
-              {!filteredTasks.length && (
-                <div className="queue-empty">{t("noMatchingSamples")}</div>
-              )}
-            </div>
-            <small className="queue-foot">
-              {identity.name} · {t("personalSession")}
-            </small>
-          </aside>
+              <small className="queue-foot">
+                {identity.name} · {t("personalSession")}
+              </small>
+            </aside>
+            <ResizeHandle
+              ariaLabel={
+                lang === "en"
+                  ? "Resize sample queue"
+                  : "Thay đổi độ rộng danh sách mẫu"
+              }
+              value={layoutSizes.queue}
+              min={176}
+              max={420}
+              onChange={(v) => setLayoutPanel("queue", v)}
+              onReset={() => resetLayoutPanel("queue")}
+            />
+          </>
         )}
 
         {current ? (

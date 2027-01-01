@@ -113,13 +113,13 @@ test("Wave 3 Data Engine & ML Pro (Health, Snapshots, COCO Import, Error Analysi
   await page.getByRole("button", { name: "Quay lại quản trị" }).click();
 
   // 4. Open Data Engine & ML Pro in Left App Rail
-  await page.locator(".admin-rail-btn", { hasText: "Dữ liệu & ML" }).click();
+  await page.locator(".admin-rail-btn", { hasText: "Dữ liệu và ML" }).click();
   await expect(page.locator(".de-kpi-grid")).toBeVisible();
   await expect(page.locator(".de-panel")).toContainText("camB_001");
   await page.screenshot({ path: "private/wave3-data-health.png" });
 
   // 5. Snapshots & Group-Aware Split tab
-  await page.getByRole("tab", { name: "Snapshots & Chia tập" }).click();
+  await page.getByRole("tab", { name: "Snapshots và Chia tập" }).click();
   await page.getByPlaceholder("vd: v1.0-uav-baseline").fill("v1.0-uav");
   await page.getByRole("button", { name: "Đóng băng Snapshot" }).click();
   await expect(
@@ -128,7 +128,7 @@ test("Wave 3 Data Engine & ML Pro (Health, Snapshots, COCO Import, Error Analysi
   await page.screenshot({ path: "private/wave3-snapshots.png" });
 
   // 6. Import COCO JSON annotations
-  await page.getByRole("tab", { name: "Nhập nhãn & AI" }).click();
+  await page.getByRole("tab", { name: "Nhập nhãn và AI" }).click();
   const coco = {
     images: [{ id: 1, file_name: "camA_002.png", width: 240, height: 180 }],
     categories: [{ id: 1, name: "person" }],
@@ -176,4 +176,38 @@ test("Wave 3 Data Engine & ML Pro (Health, Snapshots, COCO Import, Error Analysi
     page.locator(".trash-row", { hasText: "ci-train-token" }),
   ).toBeVisible();
   await page.screenshot({ path: "private/wave3-api-tokens.png" });
+
+  // 9. Custom Resizable Layout: drag Members panel handle, verify width grows, persists on reload, and double-click resets
+  await page.locator(".admin-rail-btn", { hasText: "Không gian" }).click();
+  const peoplePanel = page.locator("section.people");
+  const initBox = await peoplePanel.boundingBox();
+  const peopleHandle = page.getByRole("separator", {
+    name: "Thay đổi độ rộng cột thành viên",
+  });
+  const hBox = await peopleHandle.boundingBox();
+  await page.mouse.move(hBox.x + hBox.width / 2, hBox.y + hBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(
+    hBox.x + hBox.width / 2 + 80,
+    hBox.y + hBox.height / 2,
+    {
+      steps: 6,
+    },
+  );
+  await page.mouse.up();
+  const grownBox = await peoplePanel.boundingBox();
+  expect(grownBox.width).toBeGreaterThan(initBox.width + 50);
+
+  // Reload and verify custom width persisted via localStorage
+  await page.reload();
+  await page.locator("section.people").waitFor();
+  const persistedBox = await page.locator("section.people").boundingBox();
+  expect(Math.abs(persistedBox.width - grownBox.width)).toBeLessThan(6);
+
+  // Double-click handle resets to default width (308px)
+  await page
+    .getByRole("separator", { name: "Thay đổi độ rộng cột thành viên" })
+    .dblclick();
+  const resetBox = await page.locator("section.people").boundingBox();
+  expect(Math.abs(resetBox.width - initBox.width)).toBeLessThan(6);
 });

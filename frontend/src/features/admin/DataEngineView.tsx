@@ -364,18 +364,18 @@ export function DataEngineView({
   );
 
   return (
-    <section className="pro-hub" aria-label="Data Engine & ML Pro">
+    <section className="pro-hub" aria-label="Dữ liệu và ML Pro">
       <div className="pro-hub-head">
         <div>
           <h1>
             <Activity size={18} aria-hidden="true" />{" "}
-            {lang === "en" ? "Data Engine & ML Pro" : "Data Engine & ML Pro"}
+            {lang === "en" ? "Data Engine & ML Pro" : "Dữ liệu và ML Pro"}
           </h1>
           <small>
             {project.name} ·{" "}
             {lang === "en"
               ? "Dataset Health, anti-leakage Splits, manifest Snapshots, Annotation Import, Error Analysis & API Tokens"
-              : "Sức khỏe dữ liệu, Chia tập chống rò rỉ, Snapshot bất biến, Nhập nhãn, Phân tích lỗi Model & API Tokens"}
+              : "Sức khỏe dữ liệu, Chia tập chống rò rỉ, Snapshot bất biến, Nhập nhãn, Phân tích lỗi Model và API Tokens"}
           </small>
         </div>
       </div>
@@ -388,8 +388,8 @@ export function DataEngineView({
         {(
           [
             ["health", <Activity size={13} />, "Sức khỏe dữ liệu"],
-            ["snapshots", <Camera size={13} />, "Snapshots & Chia tập"],
-            ["import_ai", <Sparkles size={13} />, "Nhập nhãn & AI"],
+            ["snapshots", <Camera size={13} />, "Snapshots và Chia tập"],
+            ["import_ai", <Sparkles size={13} />, "Nhập nhãn và AI"],
             ["errors", <Target size={13} />, "Phân tích lỗi (FP/FN)"],
             ["tokens", <KeyRound size={13} />, "API Tokens"],
           ] as const
@@ -412,7 +412,7 @@ export function DataEngineView({
       {tab === "health" && (
         <div className="de-panel">
           <div className="de-bar">
-            <strong>Tổng quan chất lượng & cân bằng lớp</strong>
+            <strong>Tổng quan chất lượng và cân bằng lớp</strong>
             <button
               type="button"
               className="proj-btn is-sm"
@@ -547,7 +547,7 @@ export function DataEngineView({
                   )}
 
                   <h4 style={{ marginTop: 12 }}>
-                    Ảnh mờ / Lỗi sáng & Gần trùng (dHash)
+                    Ảnh mờ / Lỗi sáng và Gần trùng (dHash)
                   </h4>
                   <div className="de-flags-list">
                     {health.quality.blurry.length > 0 && (
@@ -1020,10 +1020,10 @@ export function DataEngineView({
                   }
                 >
                   <option value="read_only">
-                    read_only — Chỉ đọc & tải dataset / snapshot (Khuyên dùng)
+                    read_only — Chỉ đọc và tải dataset / snapshot (Khuyên dùng)
                   </option>
                   <option value="read_write">
-                    read_write — Đọc & đẩy ảnh / gợi ý qua API
+                    read_write — Đọc và đẩy ảnh / gợi ý qua API
                   </option>
                 </select>
               </label>

@@ -180,7 +180,7 @@ export function ProjectCardsView({
                     type="button"
                     className="proj-icon-btn"
                     aria-label={`Xuất dữ liệu ${p.name}`}
-                    title={lang === "en" ? "Export & AI" : "Xuất & AI"}
+                    title={lang === "en" ? "Export & AI" : "Xuất và AI"}
                     onClick={() => onOpenExport(p.id)}
                   >
                     <Download size={14} />
@@ -251,7 +251,7 @@ export function TrashView({
       <div className="pro-hub-head">
         <div>
           <h1>
-            {lang === "en" ? "Trash & Recovery" : "Thùng rác & Khôi phục"}
+            {lang === "en" ? "Trash & Recovery" : "Thùng rác và Khôi phục"}
           </h1>
           <small>
             {lang === "en"

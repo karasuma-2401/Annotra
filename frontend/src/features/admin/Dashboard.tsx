@@ -40,6 +40,8 @@ import {
 
 import { CommandPalette, type CommandItem, useProUi } from "../../shared/ProUi";
 
+import { ResizeHandle, useLayoutSizes } from "../../shared/ResizeHandle";
+
 import { Editor } from "../editor/Editor";
 
 import { Brand } from "../../shared/Brand";
@@ -150,6 +152,12 @@ export function Dashboard() {
   const { theme } = useThemeMode();
   const { lang } = useLocale();
   const { toast, confirm: confirmDialog } = useProUi();
+  const {
+    sizes: layoutSizes,
+    setPanel: setLayoutPanel,
+    resetPanel: resetLayoutPanel,
+    resetAll: resetAllLayout,
+  } = useLayoutSizes();
   const [navSection, setNavSection] = useState<
     "workspace" | "projects" | "qa" | "data" | "trash"
   >("workspace");
@@ -484,16 +492,54 @@ export function Dashboard() {
       },
     },
     {
+      id: "nav-qa",
+      group: lang === "en" ? "Navigate" : "Điều hướng",
+      label: lang === "en" ? "QA Review Queue" : "Hàng đợi duyệt QA",
+      icon: <ShieldCheck size={14} />,
+      run: () => {
+        setAdminEditorKey("");
+        setNavSection("qa");
+      },
+    },
+    {
+      id: "nav-data",
+      group: lang === "en" ? "Navigate" : "Điều hướng",
+      label: lang === "en" ? "Data Engine & ML Pro" : "Dữ liệu và ML Pro",
+      icon: <Activity size={14} />,
+      run: () => {
+        setAdminEditorKey("");
+        setNavSection("data");
+      },
+    },
+    {
       id: "nav-trash",
       group: lang === "en" ? "Navigate" : "Điều hướng",
       label:
         lang === "en"
           ? `Trash & Recovery (${trashBadgeCount})`
-          : `Thùng rác & Khôi phục (${trashBadgeCount})`,
+          : `Thùng rác và Khôi phục (${trashBadgeCount})`,
       icon: <Trash2 size={14} />,
       run: () => {
         setAdminEditorKey("");
         setNavSection("trash");
+      },
+    },
+    {
+      id: "act-reset-layout",
+      group: lang === "en" ? "View" : "Hiển thị",
+      label:
+        lang === "en"
+          ? "Reset custom panel layout"
+          : "Đặt lại kích thước bố cục mặc định",
+      icon: <RefreshCw size={14} />,
+      run: () => {
+        resetAllLayout();
+        toast(
+          lang === "en"
+            ? "Reset panel layout to defaults."
+            : "Đã đặt lại kích thước các vùng về mặc định.",
+          "info",
+        );
       },
     },
     {
@@ -519,7 +565,7 @@ export function Dashboard() {
             label:
               lang === "en"
                 ? "Export YOLO / COCO / VOC / CSV & AI"
-                : "Xuất chuẩn CV & Gợi ý AI",
+                : "Xuất chuẩn CV và Gợi ý AI",
             icon: <Download size={14} />,
             run: () => setExportOpen(true),
           },
@@ -765,7 +811,7 @@ export function Dashboard() {
             title={
               lang === "en"
                 ? "Quick search & commands (Ctrl+K)"
-                : "Tìm nhanh & lệnh (Ctrl+K)"
+                : "Tìm nhanh và lệnh (Ctrl+K)"
             }
             onClick={() => setCmdOpen(true)}
           >
@@ -929,7 +975,7 @@ export function Dashboard() {
               onClick={() => setExportOpen(true)}
             >
               <Download size={13} aria-hidden="true" />
-              <span>{lang === "en" ? "Export & AI" : "Xuất & AI"}</span>
+              <span>{lang === "en" ? "Export & AI" : "Xuất và AI"}</span>
             </button>
           </div>
         )}
@@ -1044,7 +1090,11 @@ export function Dashboard() {
         </div>
       ) : (
         <div className="admin-body-shell">
-          <nav className="admin-rail" aria-label="Điều hướng chính">
+          <nav
+            className="admin-rail"
+            aria-label="Điều hướng chính"
+            style={{ width: layoutSizes.rail }}
+          >
             <button
               type="button"
               className={
@@ -1093,7 +1143,7 @@ export function Dashboard() {
               onClick={() => setNavSection("data")}
             >
               <Activity size={15} aria-hidden="true" />
-              <span>{lang === "en" ? "Data & ML" : "Dữ liệu & ML"}</span>
+              <span>{lang === "en" ? "Data & ML" : "Dữ liệu và ML"}</span>
             </button>
             <button
               type="button"
@@ -1111,6 +1161,18 @@ export function Dashboard() {
               )}
             </button>
           </nav>
+          <ResizeHandle
+            ariaLabel={
+              lang === "en"
+                ? "Resize navigation sidebar"
+                : "Thay đổi độ rộng thanh điều hướng trái"
+            }
+            value={layoutSizes.rail}
+            min={128}
+            max={250}
+            onChange={(v) => setLayoutPanel("rail", v)}
+            onReset={() => resetLayoutPanel("rail")}
+          />
 
           <div className="desk admin-main">
             {navSection === "projects" ? (
@@ -1281,7 +1343,14 @@ export function Dashboard() {
                 }}
               />
             ) : (
-              <div className="split">
+              <div
+                className="split"
+                style={
+                  {
+                    "--people-w": `${layoutSizes.people}px`,
+                  } as React.CSSProperties
+                }
+              >
                 <section className="people">
                   <div className="people-head">
                     <h3>
@@ -1669,6 +1738,20 @@ export function Dashboard() {
                     )}
                   </div>
                 </section>
+
+                <ResizeHandle
+                  className="is-grid"
+                  ariaLabel={
+                    lang === "en"
+                      ? "Resize members sidebar"
+                      : "Thay đổi độ rộng cột thành viên"
+                  }
+                  value={layoutSizes.people}
+                  min={220}
+                  max={480}
+                  onChange={(v) => setLayoutPanel("people", v)}
+                  onReset={() => resetLayoutPanel("people")}
+                />
 
                 <section className="work">
                   <div className="work-toolbar">

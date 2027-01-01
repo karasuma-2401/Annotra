@@ -96,7 +96,7 @@ test("Phase 3: Pair Slider/Flicker, Polygon drawing, AI predictions import, and 
   expect(created).toBeTruthy();
 
   // Open Export & AI Modal -> Import AI Predictions JSON
-  await page.getByRole("button", { name: "Xuất & AI" }).click();
+  await page.getByRole("button", { name: "Xuất và AI" }).click();
   const expDialog = page.locator(".proj-dialog");
   await expect(expDialog).toBeVisible();
   await expDialog.getByRole("tab", { name: /Nạp gợi ý AI/ }).click();
@@ -143,7 +143,7 @@ test("Phase 3: Pair Slider/Flicker, Polygon drawing, AI predictions import, and 
   await expect(page.locator(".object-shape-tag")).toContainText("POLY");
   await page.screenshot({ path: "private/phase3-polygon-editor.png" });
 
-  await page.getByRole("button", { name: "Nộp & tiếp" }).click();
+  await page.getByRole("button", { name: "Nộp và tiếp" }).click();
   await expect(page.getByRole("button", { name: "Đã nộp" })).toBeVisible();
 
   // 4. Back to Admin: open Export Center, screenshot, download COCO JSON & YOLO ZIP
@@ -151,7 +151,7 @@ test("Phase 3: Pair Slider/Flicker, Polygon drawing, AI predictions import, and 
   await page.locator(".gateway input").first().waitFor();
   await login(page, "admin");
   await page.locator(".proj-switcher-select").selectOption(created.id);
-  await page.getByRole("button", { name: "Xuất & AI" }).click();
+  await page.getByRole("button", { name: "Xuất và AI" }).click();
   await expect(page.locator(".export-card")).toHaveCount(4);
   await page.screenshot({ path: "private/phase3-export-center.png" });
 

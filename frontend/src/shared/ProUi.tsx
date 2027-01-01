@@ -289,7 +289,9 @@ export function CommandPalette({
         className="pro-cmd-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label={lang === "en" ? "Command palette" : "Tìm kiếm & Lệnh nhanh"}
+        aria-label={
+          lang === "en" ? "Command palette" : "Tìm kiếm và Lệnh nhanh"
+        }
       >
         <div className="pro-cmd-input-row">
           <Search size={15} aria-hidden="true" />

@@ -216,7 +216,7 @@ export function ExportImportModal({
       desc:
         lang === "en"
           ? "labels/*.txt + data.yaml + classes.txt (BBox, Polygon Seg & OBB)"
-          : "Gồm labels/*.txt + data.yaml + classes.txt (hỗ trợ BBox, Polygon & OBB)",
+          : "Gồm labels/*.txt + data.yaml + classes.txt (hỗ trợ BBox, Polygon và OBB)",
       icon: <FileArchive size={18} aria-hidden="true" />,
     },
     {
@@ -226,7 +226,7 @@ export function ExportImportModal({
       desc:
         lang === "en"
           ? "Standard COCO format with bbox, polygon segmentation & keypoints"
-          : "Chuẩn COCO đầy đủ images, categories, bbox, segmentation & keypoints",
+          : "Chuẩn COCO đầy đủ images, categories, bbox, segmentation và keypoints",
       icon: <FileJson size={18} aria-hidden="true" />,
     },
     {
@@ -266,7 +266,7 @@ export function ExportImportModal({
         aria-label={
           lang === "en"
             ? "Export & AI Pre-Annotations"
-            : "Xuất dữ liệu & Gợi ý AI"
+            : "Xuất dữ liệu và Gợi ý AI"
         }
       >
         <header className="proj-dialog-head">
@@ -276,7 +276,7 @@ export function ExportImportModal({
               <span>
                 {lang === "en"
                   ? "Export & AI Assist"
-                  : "Xuất chuẩn CV & Gợi ý AI"}{" "}
+                  : "Xuất chuẩn CV và Gợi ý AI"}{" "}
                 · {project.name}
               </span>
             </h3>
@@ -312,7 +312,7 @@ export function ExportImportModal({
                 <span>
                   {lang === "en"
                     ? "AI Predictions & Webhook"
-                    : "Nạp gợi ý AI & Webhook"}
+                    : "Nạp gợi ý AI và Webhook"}
                 </span>
               </button>
             </div>

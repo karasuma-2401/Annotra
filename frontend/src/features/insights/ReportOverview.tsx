@@ -96,7 +96,7 @@ export function ReportOverview({
   const tabs = [
     ["progress", "Tiến độ lô", Layers, rows.length],
     ["review", "Trung tâm duyệt", ClipboardCheck, stageCounts.review],
-    ["operations", "Vận hành & AI", Users, members.length],
+    ["operations", "Vận hành và AI", Users, members.length],
     [
       "comparisons",
       "Đối chiếu độc lập",

@@ -107,6 +107,7 @@ type Props = {
   samPreview?: [number, number][] | null;
   onSamClick?: (xNorm: number, yNorm: number) => void;
   show: boolean;
+  style?: React.CSSProperties;
   focus: boolean;
   expand: () => void;
   cam: typeof base;
@@ -529,6 +530,7 @@ export function Viewer(p: Props) {
       className="viewer"
       data-side={p.name}
       data-focused={p.focus ? "true" : undefined}
+      style={p.style}
     >
       <div className="caption">
         <span className="side-indicator" aria-hidden="true" />
