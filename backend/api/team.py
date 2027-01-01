@@ -76,10 +76,18 @@ class Member(BaseModel):
     role: Literal["annotator", "reviewer", "both"]
 
 
+class MemberRoleUpdate(BaseModel):
+    role: Literal["annotator", "reviewer", "both"]
+
+
 class Batch(BaseModel):
     keys: dict[str, int] = Field(min_length=1, max_length=5500)
     a: str
     b: str = ""
+
+
+class UnassignBatch(BaseModel):
+    keys: dict[str, int] = Field(min_length=1, max_length=5500)
 
 
 def register(app, db, project, items, events, public_host=None, projects=None):
@@ -389,6 +397,52 @@ def register(app, db, project, items, events, public_host=None, projects=None):
             log(conn, "toggle", {"name": name})
         return True
 
+    @app.patch("/api/members/{name}")
+    def update_member_role(name: str, body: MemberRoleUpdate, _=manager):
+        target = name.lower()
+        if target == "admin":
+            raise HTTPException(403, "Không thể đổi vai trò tài khoản quản trị")
+        with db.begin() as conn:
+            if not conn.execute(
+                accounts.update()
+                .where(m.name == target)
+                .values(role=body.role)
+            ).rowcount:
+                raise HTTPException(404, "Không tìm thấy thành viên")
+            log(conn, "member_role", {"name": target, "role": body.role})
+        return {"name": target, "role": body.role}
+
+    @app.delete("/api/members/{name}")
+    def delete_member(name: str, _=manager):
+        target = name.lower()
+        if target == "admin":
+            raise HTTPException(403, "Không thể xóa tài khoản quản trị")
+        with db.begin() as conn:
+            row = conn.execute(
+                sa.select(m.name).where(m.name == target)
+            ).first()
+            if not row:
+                raise HTTPException(404, "Không tìm thấy thành viên")
+            has_jobs = conn.scalar(
+                sa.select(sa.func.count())
+                .select_from(jobs)
+                .where(sa.or_(j.a == target, j.b == target))
+            )
+            has_revs = conn.scalar(
+                sa.select(sa.func.count())
+                .select_from(events)
+                .where(events.c.actor == target)
+            )
+            if has_jobs or has_revs:
+                raise HTTPException(
+                    409,
+                    "Thành viên đang có phân công hoặc lịch sử bài làm. Hãy hủy phân công trước hoặc dùng Khóa tài khoản để giữ dữ liệu.",
+                )
+            conn.execute(sessions.delete().where(sessions.c.name == target))
+            conn.execute(accounts.delete().where(m.name == target))
+            log(conn, "member_delete", {"name": target})
+        return True
+
     @app.get("/api/team")
     def dashboard(req: Request, _=manager):
         with db.connect() as conn:
@@ -507,6 +561,35 @@ def register(app, db, project, items, events, public_host=None, projects=None):
         except sa.exc.IntegrityError:
             raise HTTPException(409, "Phân công đã thay đổi")
         return True
+
+    @app.post("/api/unassign")
+    def unassign(batch: UnassignBatch, req: Request, _=manager):
+        with db.begin() as conn:
+            pid, _, pitems = resolve(conn, req)
+            if not batch.keys or not batch.keys.keys() <= pitems.keys():
+                raise HTTPException(422, "Danh sách mẫu cần hủy giao không hợp lệ")
+            removed = 0
+            for key, version in sorted(batch.keys.items()):
+                if version <= 0:
+                    continue
+                res = conn.execute(
+                    jobs.delete().where(
+                        j.project == pid,
+                        j.key == key,
+                        j.version == version,
+                        ~j.started,
+                    )
+                )
+                if not res.rowcount:
+                    raise HTTPException(
+                        409,
+                        "Một số mẫu đã bắt đầu làm hoặc phân công vừa thay đổi, hãy làm mới.",
+                    )
+                removed += 1
+            if removed == 0:
+                raise HTTPException(422, "Không có mẫu nào đang được giao để hủy")
+            log_for(conn, pid, "unassign", {"keys": list(batch.keys)})
+        return {"unassigned": removed}
 
     from backend.api.operations import register_ops
 

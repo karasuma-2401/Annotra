@@ -16,6 +16,7 @@ import {
   ProjectSwitcher,
   CreateProjectModal,
   UploadDatasetModal,
+  ProjectSettingsModal,
 } from "../projects/ProjectHub";
 
 import { ExportImportModal } from "../projects/ExportImportModal";
@@ -33,8 +34,11 @@ import {
   Users,
   UserPlus,
   FolderPlus,
+  Settings,
   Upload,
   Download,
+  Trash2,
+  UserMinus,
   ChevronRight,
   Check,
   Copy,
@@ -122,6 +126,7 @@ export function Dashboard() {
   );
   const [workflow, setWorkflow] = useState<string>("two_step");
   const [createProjOpen, setCreateProjOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [rows, R] = useState<Row[]>([]);
@@ -478,36 +483,6 @@ export function Dashboard() {
             <FolderPlus size={14} aria-hidden="true" />
             <span>{lang === "en" ? "New project" : "Dự án mới"}</span>
           </button>
-          {activeProjectObj && !activeProjectObj.is_legacy && (
-            <button
-              type="button"
-              className="desk-btn"
-              title={
-                lang === "en"
-                  ? "Upload images or ZIP to this project"
-                  : "Tải ảnh hoặc file ZIP lên dự án này"
-              }
-              onClick={() => setUploadOpen(true)}
-            >
-              <Upload size={14} aria-hidden="true" />
-              <span>{lang === "en" ? "Upload" : "Tải dữ liệu"}</span>
-            </button>
-          )}
-          {activeProjectObj && (
-            <button
-              type="button"
-              className="desk-btn"
-              title={
-                lang === "en"
-                  ? "Export YOLO/COCO/VOC/CSV or import AI predictions"
-                  : "Xuất YOLO/COCO/VOC/CSV hoặc nạp gợi ý AI"
-              }
-              onClick={() => setExportOpen(true)}
-            >
-              <Download size={14} aria-hidden="true" />
-              <span>{lang === "en" ? "Export & AI" : "Xuất & AI"}</span>
-            </button>
-          )}
 
           <div className="desk-summary">
             {requestedCount > 0 && (
@@ -605,6 +580,57 @@ export function Dashboard() {
             })
           }
         />
+        {activeProjectObj && (
+          <div
+            className="admin-project-actions"
+            role="group"
+            aria-label="Thao tác dự án"
+          >
+            <button
+              type="button"
+              className="desk-tool-pill"
+              title={
+                lang === "en"
+                  ? "Edit project settings, classes, workflow or delete project"
+                  : "Sửa tên, lớp nhãn, quy trình hoặc xóa dự án"
+              }
+              onClick={() => setSettingsOpen(true)}
+            >
+              <Settings size={13} aria-hidden="true" />
+              <span>
+                {lang === "en" ? "Project settings" : "Cài đặt dự án"}
+              </span>
+            </button>
+            {!activeProjectObj.is_legacy && (
+              <button
+                type="button"
+                className="desk-tool-pill"
+                title={
+                  lang === "en"
+                    ? "Upload images or ZIP to this project"
+                    : "Tải ảnh hoặc file ZIP lên dự án này"
+                }
+                onClick={() => setUploadOpen(true)}
+              >
+                <Upload size={13} aria-hidden="true" />
+                <span>{lang === "en" ? "Upload dataset" : "Tải dữ liệu"}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="desk-tool-pill"
+              title={
+                lang === "en"
+                  ? "Export YOLO/COCO/VOC/CSV or import AI predictions"
+                  : "Xuất YOLO/COCO/VOC/CSV hoặc nạp gợi ý AI"
+              }
+              onClick={() => setExportOpen(true)}
+            >
+              <Download size={13} aria-hidden="true" />
+              <span>{lang === "en" ? "Export & AI" : "Xuất & AI"}</span>
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="desk admin-main">
@@ -640,6 +666,7 @@ export function Dashboard() {
                 >
                   <input
                     name="name"
+                    aria-label="Tên tài khoản mời"
                     placeholder="Tên tài khoản (nhiều người cách bằng dấu phẩy)"
                     required
                     minLength={2}
@@ -838,9 +865,37 @@ export function Dashboard() {
                         )}
                       </div>
                       <div className="person-sub">
-                        <span className={"person-role " + statusClass}>
-                          {!m.joined ? "Chờ kích hoạt" : roles[m.role]}
-                        </span>
+                        {!m.joined ? (
+                          <span className={"person-role " + statusClass}>
+                            Chờ kích hoạt
+                          </span>
+                        ) : (
+                          <select
+                            className="person-role-select"
+                            aria-label={`Vai trò của ${m.name}`}
+                            disabled={busy}
+                            value={m.role}
+                            onChange={(e) => {
+                              const nextRole = e.target.value;
+                              void run(async () => {
+                                await request(
+                                  "members/" + encodeURIComponent(m.name),
+                                  { role: nextRole },
+                                  { method: "PATCH" },
+                                );
+                                N(
+                                  `Đã đổi vai trò của ${m.name} thành ${roles[nextRole]}.`,
+                                );
+                              });
+                            }}
+                          >
+                            {Object.entries(roles).map(([k, v]) => (
+                              <option key={k} value={k}>
+                                {v}
+                              </option>
+                            ))}
+                          </select>
+                        )}
                         {!m.active && (
                           <span className="person-locked-tag">Đã khóa</span>
                         )}
@@ -884,6 +939,31 @@ export function Dashboard() {
                         {m.active && m.joined && (
                           <Recovery name={m.name} request={request} />
                         )}
+                        <button
+                          type="button"
+                          className="person-toggle person-delete"
+                          disabled={busy}
+                          aria-label={`Xóa thành viên ${m.name}`}
+                          title={`Xóa thành viên ${m.name}`}
+                          onClick={() => {
+                            if (
+                              confirm(
+                                `Xóa vĩnh viễn thành viên "${m.name}"? (Chỉ xóa được nếu chưa có phân công/bài nộp.)`,
+                              )
+                            ) {
+                              void run(async () => {
+                                await request(
+                                  "members/" + encodeURIComponent(m.name),
+                                  undefined,
+                                  { method: "DELETE" },
+                                );
+                                N(`Đã xóa thành viên ${m.name}.`);
+                              });
+                            }
+                          }}
+                        >
+                          <Trash2 size={11} aria-hidden="true" />
+                        </button>
                       </div>
                     </div>
                   );
@@ -1168,48 +1248,80 @@ export function Dashboard() {
                           </div>
                         </td>
                         <td className="cell-action">
-                          {r.started ? (
-                            <div className="cell-actions">
-                              <button
-                                type="button"
-                                className={
-                                  "row-workflow-btn" +
-                                  (r.requested ? " is-requested" : "")
-                                }
-                                disabled={busy}
-                                aria-haspopup="dialog"
-                                aria-describedby={rowIdCellId}
-                                title={`Quản lý phiên bản mẫu ${r.id}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openWorkflow(r, e.currentTarget);
-                                }}
-                              >
-                                <History size={13} aria-hidden="true" />
-                                <span>Phiên bản</span>
-                              </button>
-                              {canTransfer ? (
+                          <div className="cell-actions">
+                            {r.started ? (
+                              <>
                                 <button
                                   type="button"
-                                  className="row-transfer-btn"
+                                  className={
+                                    "row-workflow-btn" +
+                                    (r.requested ? " is-requested" : "")
+                                  }
                                   disabled={busy}
                                   aria-haspopup="dialog"
                                   aria-describedby={rowIdCellId}
-                                  title={`Chuyển giao mẫu ${r.id}`}
+                                  title={`Quản lý phiên bản mẫu ${r.id}`}
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    openTransfer(r, e.currentTarget);
+                                    openWorkflow(r, e.currentTarget);
                                   }}
                                 >
-                                  <ArrowLeftRight
-                                    size={13}
-                                    aria-hidden="true"
-                                  />
-                                  <span>Chuyển giao</span>
+                                  <History size={13} aria-hidden="true" />
+                                  <span>Phiên bản</span>
                                 </button>
-                              ) : null}
-                            </div>
-                          ) : null}
+                                {canTransfer ? (
+                                  <button
+                                    type="button"
+                                    className="row-transfer-btn"
+                                    disabled={busy}
+                                    aria-haspopup="dialog"
+                                    aria-describedby={rowIdCellId}
+                                    title={`Chuyển giao mẫu ${r.id}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openTransfer(r, e.currentTarget);
+                                    }}
+                                  >
+                                    <ArrowLeftRight
+                                      size={13}
+                                      aria-hidden="true"
+                                    />
+                                    <span>Chuyển giao</span>
+                                  </button>
+                                ) : null}
+                              </>
+                            ) : null}
+                            {activeProjectObj &&
+                              !activeProjectObj.is_legacy && (
+                                <button
+                                  type="button"
+                                  className="row-delete-btn"
+                                  disabled={busy}
+                                  aria-label={`Xóa mẫu ${r.id}`}
+                                  title={`Xóa mẫu ${r.id} khỏi dự án`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (
+                                      confirm(
+                                        `Xóa vĩnh viễn mẫu "${r.id}" (kèm phân công và bản nháp nếu có)?`,
+                                      )
+                                    ) {
+                                      void run(async () => {
+                                        await request(
+                                          `projects/${encodeURIComponent(activeProjectObj.id)}/samples/${encodeURIComponent(r.id)}`,
+                                          undefined,
+                                          { method: "DELETE" },
+                                        );
+                                        S({});
+                                        N(`Đã xóa mẫu ${r.id}.`);
+                                      });
+                                    }
+                                  }}
+                                >
+                                  <Trash2 size={13} aria-hidden="true" />
+                                </button>
+                              )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1314,6 +1426,65 @@ export function Dashboard() {
                     <Send size={14} />
                     Giao việc
                   </Button>
+                  {chosen.some((r) => r.a && !r.started) && (
+                    <button
+                      type="button"
+                      className="assign-action-btn"
+                      disabled={busy}
+                      title="Gỡ phân công của các mẫu đã chọn (chưa bắt đầu)"
+                      onClick={() => {
+                        const assignedKeys = Object.fromEntries(
+                          chosen
+                            .filter((r) => r.a && !r.started)
+                            .map((r) => [r.id, r.version]),
+                        );
+                        const count = Object.keys(assignedKeys).length;
+                        if (
+                          !count ||
+                          !confirm(`Hủy phân công của ${count} mẫu đã giao?`)
+                        ) {
+                          return;
+                        }
+                        void run(async () => {
+                          await request("unassign", { keys: assignedKeys });
+                          N(`Đã hủy phân công ${count} mẫu.`);
+                          S({});
+                        });
+                      }}
+                    >
+                      <UserMinus size={13} aria-hidden="true" />
+                      <span>Hủy giao</span>
+                    </button>
+                  )}
+                  {activeProjectObj && !activeProjectObj.is_legacy && (
+                    <button
+                      type="button"
+                      className="assign-action-btn is-danger"
+                      disabled={busy}
+                      title="Xóa các mẫu ảnh đã chọn khỏi dự án"
+                      onClick={() => {
+                        const delKeys = chosen.map((r) => r.id);
+                        if (
+                          !confirm(
+                            `Xóa vĩnh viễn ${delKeys.length} mẫu đã chọn khỏi dự án "${activeProjectObj.name}"?`,
+                          )
+                        ) {
+                          return;
+                        }
+                        void run(async () => {
+                          await request(
+                            `projects/${encodeURIComponent(activeProjectObj.id)}/samples/delete`,
+                            { keys: delKeys },
+                          );
+                          N(`Đã xóa ${delKeys.length} mẫu.`);
+                          S({});
+                        });
+                      }}
+                    >
+                      <Trash2 size={13} aria-hidden="true" />
+                      <span>Xóa mẫu</span>
+                    </button>
+                  )}
                 </div>
               ) : (
                 <small className="work-hint">
@@ -1333,6 +1504,28 @@ export function Dashboard() {
           setCreateProjOpen(false);
           handleSwitchProject(created.id);
           N(`Đã tạo và chuyển sang dự án "${created.name}".`);
+        }}
+      />
+      <ProjectSettingsModal
+        project={activeProjectObj}
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onUpdated={(updated) => {
+          setSettingsOpen(false);
+          void run(async () => {
+            N(`Đã lưu cài đặt dự án "${updated.name}".`);
+          });
+        }}
+        onDeleted={(deletedId) => {
+          setSettingsOpen(false);
+          const fallback = projects.find((p) => p.id !== deletedId);
+          const nextId = fallback ? fallback.id : "";
+          setActiveProject(nextId);
+          setActiveProjectId(nextId);
+          S({});
+          void run(async () => {
+            N("Đã xóa dự án.");
+          });
         }}
       />
       <UploadDatasetModal

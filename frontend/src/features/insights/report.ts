@@ -203,6 +203,14 @@ const ACTION_LABELS: Record<string, string> = {
   toggle: "Đổi trạng thái tài khoản",
   release: "Xuất dữ liệu",
   export: "Xuất dữ liệu",
+  project_create: "Tạo dự án",
+  project_update: "Cập nhật dự án",
+  dataset_upload: "Tải lên mẫu ảnh",
+  sample_delete: "Xóa mẫu ảnh",
+  ai_import: "Nạp gợi ý AI",
+  member_role: "Đổi vai trò",
+  member_delete: "Xóa thành viên",
+  unassign: "Hủy phân công",
 };
 
 function asNullableString(value: unknown): string | null {

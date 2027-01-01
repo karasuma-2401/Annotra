@@ -147,6 +147,7 @@ export function SampleSummary({
           )}
 
           <input
+            aria-label={t("sampleNotesPlaceholder")}
             value={draft.notes}
             placeholder={t("sampleNotesPlaceholder")}
             onChange={(e) => onChange({ ...draft, notes: e.target.value })}
@@ -155,6 +156,7 @@ export function SampleSummary({
           {task.step === "reviewed" && (
             <>
               <input
+                aria-label={t("step2ReasonPlaceholder")}
                 value={draft.reason}
                 placeholder={t("step2ReasonPlaceholder")}
                 onChange={(e) => onChange({ ...draft, reason: e.target.value })}

@@ -411,6 +411,11 @@ export function ExportImportModal({
                 <input
                   ref={fileRef}
                   type="file"
+                  aria-label={
+                    lang === "en"
+                      ? "Load JSON predictions file"
+                      : "Chọn file JSON gợi ý AI"
+                  }
                   accept=".json,application/json"
                   style={{ display: "none" }}
                   onChange={async (e) => {
@@ -424,6 +429,11 @@ export function ExportImportModal({
               </div>
 
               <textarea
+                aria-label={
+                  lang === "en"
+                    ? "AI predictions JSON"
+                    : "Nội dung JSON gợi ý AI"
+                }
                 className="ai-textarea"
                 rows={5}
                 value={jsonText}
@@ -469,6 +479,7 @@ export function ExportImportModal({
               <div className="ai-webhook-row">
                 <input
                   type="url"
+                  aria-label="ML Webhook URL"
                   value={webhookUrl}
                   placeholder="https://my-model-server.example.com/predict"
                   onChange={(e) => setWebhookUrl(e.target.value)}
@@ -486,6 +497,11 @@ export function ExportImportModal({
               {sampleIds.length > 0 && webhookUrl.trim() && (
                 <div className="ai-webhook-row">
                   <select
+                    aria-label={
+                      lang === "en"
+                        ? "Sample for webhook"
+                        : "Mẫu chạy thử Webhook"
+                    }
                     value={testSample}
                     onChange={(e) => setTestSample(e.target.value)}
                   >

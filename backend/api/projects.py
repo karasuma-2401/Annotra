@@ -45,6 +45,10 @@ class ProjectUpdate(BaseModel):
     model_config = {"populate_by_name": True}
 
 
+class SampleDeleteBatch(BaseModel):
+    keys: list[str] = Field(min_length=1, max_length=500)
+
+
 def register_projects(app, db, projects, auth, manager, jobs, events, audit, log_project):
     @app.get("/api/templates")
     def list_templates(_=auth):
@@ -93,6 +97,32 @@ def register_projects(app, db, projects, auth, manager, jobs, events, audit, log
         with db.begin() as conn:
             projects.delete_project(conn, project_id, jobs, events, audit)
         return True
+
+    @app.delete("/api/projects/{project_id}/samples/{key}")
+    def delete_single_sample(project_id: str, key: str, _=manager):
+        with db.begin() as conn:
+            result = projects.delete_samples(conn, project_id, [key], jobs, events)
+            log_project(
+                conn,
+                project_id,
+                "sample_delete",
+                {"name": key, "deleted": result["deleted"]},
+            )
+        return result
+
+    @app.post("/api/projects/{project_id}/samples/delete")
+    def delete_samples_batch(
+        project_id: str, body: SampleDeleteBatch, _=manager
+    ):
+        with db.begin() as conn:
+            result = projects.delete_samples(conn, project_id, body.keys, jobs, events)
+            log_project(
+                conn,
+                project_id,
+                "sample_delete",
+                {"name": f"{result['deleted']} mẫu", "deleted": result["deleted"]},
+            )
+        return result
 
     @app.post("/api/projects/{project_id}/upload")
     async def upload_dataset(

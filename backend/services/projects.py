@@ -361,6 +361,21 @@ class ProjectManager:
                 raise HTTPException(422, f"Schema chưa hợp lệ: {exc}") from None
         if updates:
             conn.execute(projects_table.update().where(p.id == project_id).values(**updates))
+            if "workflow" in updates and not row["is_legacy"]:
+                target_mode = "independent" if updates["workflow"] == "consensus" else "blank"
+                s = samples_table.c
+                sample_rows = conn.execute(
+                    sa.select(s.key, s.data).where(s.project == project_id)
+                ).all()
+                for srow in sample_rows:
+                    sdata = dict(srow.data)
+                    if sdata.get("mode") != "assisted" and sdata.get("mode") != target_mode:
+                        sdata["mode"] = target_mode
+                        conn.execute(
+                            samples_table.update()
+                            .where(s.project == project_id, s.key == srow.key)
+                            .values(data=sdata)
+                        )
         updated = conn.execute(sa.select(projects_table).where(p.id == project_id)).mappings().first()
         return dict(updated)
 
@@ -378,6 +393,37 @@ class ProjectManager:
         conn.execute(audit_table.delete().where(audit_table.c.project == project_id))
         conn.execute(samples_table.delete().where(samples_table.c.project == project_id))
         conn.execute(projects_table.delete().where(p.id == project_id))
+
+    def delete_samples(
+        self,
+        conn,
+        project_id: str,
+        keys: list[str],
+        jobs_table,
+        events_table,
+    ) -> dict[str, Any]:
+        pid, proj, existing_items = self.resolve(conn, project_id)
+        if proj["is_legacy"]:
+            raise HTTPException(
+                409,
+                "Dự án manifest mặc định chỉ đọc; không thể xóa mẫu trực tiếp trên web.",
+            )
+        clean_keys = [k for k in dict.fromkeys(keys) if k in existing_items]
+        if not clean_keys:
+            raise HTTPException(404, "Không tìm thấy mẫu cần xóa")
+        s = samples_table.c
+        j = jobs_table.c
+        e = events_table.c
+        conn.execute(
+            events_table.delete().where(e.project == pid, e.key.in_(clean_keys))
+        )
+        conn.execute(
+            jobs_table.delete().where(j.project == pid, j.key.in_(clean_keys))
+        )
+        conn.execute(
+            samples_table.delete().where(s.project == pid, s.key.in_(clean_keys))
+        )
+        return {"deleted": len(clean_keys), "keys": clean_keys}
 
     def add_uploaded_samples(
         self,

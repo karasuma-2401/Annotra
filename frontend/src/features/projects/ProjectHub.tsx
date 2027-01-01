@@ -20,6 +20,7 @@ import {
   Tag,
   Columns2,
   ShieldCheck,
+  Settings,
 } from "lucide-react";
 import { request, uploadProjectFiles } from "../../shared/session";
 import { useLocale } from "../../shared/i18n";
@@ -272,6 +273,9 @@ export function UploadDatasetModal({
             <input
               ref={inputRef}
               type="file"
+              aria-label={
+                lang === "en" ? "Choose images or ZIP" : "Chọn ảnh hoặc tệp ZIP"
+              }
               multiple
               accept=".png,.jpg,.jpeg,.webp,.zip,image/png,image/jpeg,image/webp,application/zip"
               style={{ display: "none" }}
@@ -769,7 +773,11 @@ export function CreateProjectModal({
                     >
                       <input
                         type="color"
-                        aria-label="Color"
+                        aria-label={
+                          lang === "en"
+                            ? `Color for class ${idx + 1}`
+                            : `Màu cho lớp ${idx + 1}`
+                        }
                         value={c.color}
                         onChange={(e) =>
                           setClasses((prev) =>
@@ -782,6 +790,11 @@ export function CreateProjectModal({
                         }
                       />
                       <input
+                        aria-label={
+                          lang === "en"
+                            ? `Name for class ${idx + 1}`
+                            : `Tên lớp ${idx + 1}`
+                        }
                         value={c.name}
                         placeholder="class_name"
                         onChange={(e) =>
@@ -1177,6 +1190,689 @@ export function CreateProjectModal({
               <ArrowRight size={14} />
             </button>
           )}
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+export function ProjectSettingsModal({
+  project,
+  open,
+  onClose,
+  onUpdated,
+  onDeleted,
+}: {
+  project: ProjectSummary | null;
+  open: boolean;
+  onClose: () => void;
+  onUpdated: (updated: ProjectSummary) => void;
+  onDeleted: (deletedId: string) => void;
+}) {
+  const { lang } = useLocale();
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [workflow, setWorkflow] = useState<WorkflowType>("single");
+  const [multiLabel, setMultiLabel] = useState(false);
+  const [classes, setClasses] = useState<ClassDef[]>([]);
+  const [objAttrs, setObjAttrs] = useState<AttributeDef[]>([]);
+  const [sampleAttrs, setSampleAttrs] = useState<AttributeDef[]>([]);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!open || !project) return;
+    setName(project.name || "");
+    setDescription(project.description || "");
+    setWorkflow(project.workflow || "single");
+    setMultiLabel(!!project.schema?.multi_label);
+    setClasses((project.schema?.classes || []).map((c) => ({ ...c })));
+    setObjAttrs(
+      (project.schema?.object_attributes || []).map((a) => ({
+        ...a,
+        options: [...a.options],
+      })),
+    );
+    setSampleAttrs(
+      (project.schema?.sample_attributes || []).map((a) => ({
+        ...a,
+        options: [...a.options],
+      })),
+    );
+    setConfirmDelete(false);
+    setBusy(false);
+    setError("");
+  }, [open, project?.id]);
+
+  if (!open || !project) return null;
+
+  const isLegacy = !!project.is_legacy;
+  const isClassification = project.schema?.task_type === "classification";
+  const colorCounts = new Map<string, number>();
+  for (const c of classes) {
+    const k = c.color.trim().toLowerCase();
+    colorCounts.set(k, (colorCounts.get(k) ?? 0) + 1);
+  }
+  const hasDuplicateColors = Array.from(colorCounts.values()).some(
+    (cnt) => cnt > 1,
+  );
+
+  function addAttr(target: "object" | "sample") {
+    const item: AttributeDef = {
+      key: `attr_${(target === "object" ? objAttrs.length : sampleAttrs.length) + 1}`,
+      label: lang === "en" ? "New attribute" : "Thuộc tính mới",
+      type: "select",
+      options: ["option_1", "option_2"],
+      required: false,
+      applies_to_side: "all",
+    };
+    if (target === "object") setObjAttrs((prev) => [...prev, item]);
+    else setSampleAttrs((prev) => [...prev, item]);
+  }
+
+  async function handleSave() {
+    if (!project || busy) return;
+    if (!name.trim() || name.trim().length < 2) {
+      setError(
+        lang === "en"
+          ? "Project name must be at least 2 characters."
+          : "Tên dự án cần tối thiểu 2 ký tự.",
+      );
+      return;
+    }
+    const payload: Record<string, unknown> = {
+      name: name.trim(),
+      description: description.trim(),
+    };
+    if (!isLegacy) {
+      const cleanClasses = classes
+        .map((c) => ({ name: c.name.trim(), color: c.color }))
+        .filter((c) => c.name.length > 0);
+      if (!cleanClasses.length) {
+        setError(
+          lang === "en"
+            ? "Add at least one class."
+            : "Cần ít nhất một lớp nhãn.",
+        );
+        return;
+      }
+      payload.workflow = workflow;
+      payload.schema = {
+        ...project.schema,
+        multi_label: multiLabel,
+        classes: cleanClasses,
+        object_attributes: objAttrs
+          .filter((a) => a.key.trim() && a.label.trim())
+          .map((a) => ({
+            ...a,
+            key: a.key.trim(),
+            label: a.label.trim(),
+            options: a.options.map((o) => o.trim()).filter(Boolean),
+          })),
+        sample_attributes: sampleAttrs
+          .filter((a) => a.key.trim() && a.label.trim())
+          .map((a) => ({
+            ...a,
+            key: a.key.trim(),
+            label: a.label.trim(),
+            options: a.options.map((o) => o.trim()).filter(Boolean),
+          })),
+      };
+    }
+
+    setBusy(true);
+    setError("");
+    try {
+      const updated: ProjectSummary = await request(
+        `projects/${encodeURIComponent(project.id)}`,
+        payload,
+        { method: "PATCH" },
+      );
+      onUpdated(updated);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDelete() {
+    if (!project || busy || isLegacy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await request(`projects/${encodeURIComponent(project.id)}`, undefined, {
+        method: "DELETE",
+      });
+      onDeleted(project.id);
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div
+      className="proj-backdrop"
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) onClose();
+      }}
+    >
+      <div
+        className="proj-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label={lang === "en" ? "Project settings" : "Cài đặt dự án"}
+      >
+        <header className="proj-dialog-head">
+          <div>
+            <h3>
+              <Settings size={16} aria-hidden="true" />
+              <span>
+                {lang === "en" ? "Project settings" : "Cài đặt dự án"} ·{" "}
+                {project.name}
+              </span>
+            </h3>
+            <small>
+              {isLegacy
+                ? lang === "en"
+                  ? "Default manifest project: you can edit its display name and description."
+                  : "Dự án manifest mặc định: có thể sửa tên hiển thị và mô tả."
+                : lang === "en"
+                  ? "Edit project metadata, workflow, classes, attributes, or delete this project."
+                  : "Chỉnh sửa thông tin dự án, quy trình, danh sách lớp, thuộc tính hoặc xóa dự án."}
+            </small>
+          </div>
+          <button
+            type="button"
+            className="proj-icon-btn"
+            aria-label={lang === "en" ? "Close" : "Đóng"}
+            disabled={busy}
+            onClick={onClose}
+          >
+            <X size={16} />
+          </button>
+        </header>
+
+        <div className="proj-dialog-body">
+          <div className="proj-step-content">
+            <div className="proj-field-row">
+              <label className="proj-field">
+                <span>{lang === "en" ? "Project name" : "Tên dự án"} *</span>
+                <input value={name} onChange={(e) => setName(e.target.value)} />
+              </label>
+              <label className="proj-field">
+                <span>{lang === "en" ? "Description" : "Mô tả ngắn"}</span>
+                <input
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                />
+              </label>
+            </div>
+
+            {!isLegacy && (
+              <>
+                <div className="proj-section-label">
+                  {lang === "en" ? "Annotation workflow" : "Quy trình gán nhãn"}
+                </div>
+                <div className="proj-workflow-row">
+                  {(
+                    [
+                      [
+                        "single",
+                        lang === "en" ? "1-Step (Fast)" : "1 bước (Nhanh)",
+                        lang === "en"
+                          ? "1 person labels and finishes."
+                          : "1 người gán xong là hoàn tất.",
+                      ],
+                      [
+                        "two_step",
+                        lang === "en"
+                          ? "2-Step Review"
+                          : "2 bước (Gán & Duyệt)",
+                        lang === "en"
+                          ? "Annotator + Reviewer."
+                          : "Người 1 gán, Người 2 duyệt.",
+                      ],
+                      [
+                        "consensus",
+                        lang === "en" ? "Consensus" : "Độc lập (IAA)",
+                        lang === "en"
+                          ? "2 blind annotators + IAA."
+                          : "2 người gán mù & tính IAA.",
+                      ],
+                    ] as const
+                  ).map(([id, title, desc]) => (
+                    <button
+                      type="button"
+                      key={id}
+                      className={
+                        "proj-wf-card" + (workflow === id ? " is-selected" : "")
+                      }
+                      onClick={() => setWorkflow(id)}
+                    >
+                      <strong>{title}</strong>
+                      <small>{desc}</small>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="proj-section-head">
+                  <span className="proj-section-label">
+                    {lang === "en" ? "Classes / Labels" : "Danh sách lớp nhãn"}
+                  </span>
+                  <button
+                    type="button"
+                    className="proj-btn is-sm"
+                    onClick={() =>
+                      setClasses((prev) => [
+                        ...prev,
+                        {
+                          name: `class_${prev.length + 1}`,
+                          color: pickNextClassColor(prev),
+                        },
+                      ])
+                    }
+                  >
+                    <Plus size={13} />
+                    <span>{lang === "en" ? "Add class" : "Thêm lớp"}</span>
+                  </button>
+                </div>
+
+                {isClassification && (
+                  <label className="proj-check-row">
+                    <input
+                      type="checkbox"
+                      checked={multiLabel}
+                      onChange={(e) => setMultiLabel(e.target.checked)}
+                    />
+                    <span>
+                      {lang === "en"
+                        ? "Multi-label classification"
+                        : "Cho phép chọn nhiều nhãn trên cùng 1 ảnh (Đa nhãn)"}
+                    </span>
+                  </label>
+                )}
+
+                <div className="proj-list-editor">
+                  {classes.map((c, idx) => {
+                    const isDupColor =
+                      (colorCounts.get(c.color.trim().toLowerCase()) ?? 0) > 1;
+                    return (
+                      <div
+                        key={idx}
+                        className={
+                          "proj-class-row" + (isDupColor ? " is-dup-color" : "")
+                        }
+                      >
+                        <input
+                          type="color"
+                          aria-label={
+                            lang === "en"
+                              ? `Color for class ${idx + 1}`
+                              : `Màu cho lớp ${idx + 1}`
+                          }
+                          value={c.color}
+                          onChange={(e) =>
+                            setClasses((prev) =>
+                              prev.map((item, i) =>
+                                i === idx
+                                  ? { ...item, color: e.target.value }
+                                  : item,
+                              ),
+                            )
+                          }
+                        />
+                        <input
+                          aria-label={
+                            lang === "en"
+                              ? `Name for class ${idx + 1}`
+                              : `Tên lớp ${idx + 1}`
+                          }
+                          value={c.name}
+                          placeholder="class_name"
+                          onChange={(e) =>
+                            setClasses((prev) =>
+                              prev.map((item, i) =>
+                                i === idx
+                                  ? { ...item, name: e.target.value }
+                                  : item,
+                              ),
+                            )
+                          }
+                        />
+                        <button
+                          type="button"
+                          className="proj-icon-btn"
+                          disabled={classes.length <= 1}
+                          aria-label={
+                            lang === "en" ? "Remove class" : "Xóa lớp"
+                          }
+                          onClick={() =>
+                            setClasses((prev) =>
+                              prev.filter((_, i) => i !== idx),
+                            )
+                          }
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {hasDuplicateColors && (
+                  <div className="proj-alert is-warn" role="status">
+                    <AlertCircle size={14} aria-hidden="true" />
+                    <span style={{ flex: 1 }}>
+                      {lang === "en"
+                        ? "Some classes share the same color."
+                        : "Có lớp đang trùng màu với nhau."}
+                    </span>
+                    <button
+                      type="button"
+                      className="proj-btn is-sm"
+                      onClick={() =>
+                        setClasses((prev) => deduplicateClassColors(prev))
+                      }
+                    >
+                      {lang === "en" ? "Auto-fix colors" : "Tự tách màu"}
+                    </button>
+                  </div>
+                )}
+
+                {!isClassification && (
+                  <>
+                    <div className="proj-section-head">
+                      <span className="proj-section-label">
+                        {lang === "en"
+                          ? "Object attributes"
+                          : "Thuộc tính đối tượng"}
+                      </span>
+                      <button
+                        type="button"
+                        className="proj-btn is-sm"
+                        onClick={() => addAttr("object")}
+                      >
+                        <Plus size={13} />
+                        <span>{lang === "en" ? "Add" : "Thêm"}</span>
+                      </button>
+                    </div>
+                    <div className="proj-attr-list">
+                      {objAttrs.map((attr, idx) => (
+                        <div key={idx} className="proj-attr-row">
+                          <input
+                            aria-label="Tên thuộc tính đối tượng"
+                            value={attr.label}
+                            placeholder={
+                              lang === "en" ? "Label" : "Tên hiển thị"
+                            }
+                            onChange={(e) =>
+                              setObjAttrs((prev) =>
+                                prev.map((a, i) =>
+                                  i === idx
+                                    ? { ...a, label: e.target.value }
+                                    : a,
+                                ),
+                              )
+                            }
+                          />
+                          <select
+                            aria-label="Kiểu thuộc tính đối tượng"
+                            value={attr.type}
+                            onChange={(e) =>
+                              setObjAttrs((prev) =>
+                                prev.map((a, i) =>
+                                  i === idx
+                                    ? {
+                                        ...a,
+                                        type: e.target
+                                          .value as AttributeDef["type"],
+                                      }
+                                    : a,
+                                ),
+                              )
+                            }
+                          >
+                            <option value="select">Select</option>
+                            <option value="boolean">Boolean</option>
+                            <option value="text">Text</option>
+                          </select>
+                          {attr.type === "select" && (
+                            <input
+                              aria-label="Giá trị thuộc tính đối tượng"
+                              value={attr.options.join(", ")}
+                              placeholder="opt1, opt2"
+                              onChange={(e) =>
+                                setObjAttrs((prev) =>
+                                  prev.map((a, i) =>
+                                    i === idx
+                                      ? {
+                                          ...a,
+                                          options: e.target.value.split(","),
+                                        }
+                                      : a,
+                                  ),
+                                )
+                              }
+                            />
+                          )}
+                          <label className="proj-mini-check">
+                            <input
+                              type="checkbox"
+                              checked={attr.required}
+                              onChange={(e) =>
+                                setObjAttrs((prev) =>
+                                  prev.map((a, i) =>
+                                    i === idx
+                                      ? { ...a, required: e.target.checked }
+                                      : a,
+                                  ),
+                                )
+                              }
+                            />
+                            <span>{lang === "en" ? "Req" : "Bắt buộc"}</span>
+                          </label>
+                          <button
+                            type="button"
+                            className="proj-icon-btn"
+                            aria-label="Xóa thuộc tính"
+                            onClick={() =>
+                              setObjAttrs((prev) =>
+                                prev.filter((_, i) => i !== idx),
+                              )
+                            }
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
+
+                <div className="proj-section-head">
+                  <span className="proj-section-label">
+                    {lang === "en" ? "Sample attributes" : "Thuộc tính cấp mẫu"}
+                  </span>
+                  <button
+                    type="button"
+                    className="proj-btn is-sm"
+                    onClick={() => addAttr("sample")}
+                  >
+                    <Plus size={13} />
+                    <span>{lang === "en" ? "Add" : "Thêm"}</span>
+                  </button>
+                </div>
+                <div className="proj-attr-list">
+                  {sampleAttrs.map((attr, idx) => (
+                    <div key={idx} className="proj-attr-row">
+                      <input
+                        aria-label="Tên thuộc tính cấp mẫu"
+                        value={attr.label}
+                        placeholder={lang === "en" ? "Label" : "Tên hiển thị"}
+                        onChange={(e) =>
+                          setSampleAttrs((prev) =>
+                            prev.map((a, i) =>
+                              i === idx ? { ...a, label: e.target.value } : a,
+                            ),
+                          )
+                        }
+                      />
+                      <select
+                        aria-label="Kiểu thuộc tính cấp mẫu"
+                        value={attr.type}
+                        onChange={(e) =>
+                          setSampleAttrs((prev) =>
+                            prev.map((a, i) =>
+                              i === idx
+                                ? {
+                                    ...a,
+                                    type: e.target
+                                      .value as AttributeDef["type"],
+                                  }
+                                : a,
+                            ),
+                          )
+                        }
+                      >
+                        <option value="select">Select</option>
+                        <option value="boolean">Boolean</option>
+                        <option value="text">Text</option>
+                      </select>
+                      {attr.type === "select" && (
+                        <input
+                          aria-label="Giá trị thuộc tính cấp mẫu"
+                          value={attr.options.join(", ")}
+                          placeholder="opt1, opt2"
+                          onChange={(e) =>
+                            setSampleAttrs((prev) =>
+                              prev.map((a, i) =>
+                                i === idx
+                                  ? { ...a, options: e.target.value.split(",") }
+                                  : a,
+                              ),
+                            )
+                          }
+                        />
+                      )}
+                      <label className="proj-mini-check">
+                        <input
+                          type="checkbox"
+                          checked={attr.required}
+                          onChange={(e) =>
+                            setSampleAttrs((prev) =>
+                              prev.map((a, i) =>
+                                i === idx
+                                  ? { ...a, required: e.target.checked }
+                                  : a,
+                              ),
+                            )
+                          }
+                        />
+                        <span>{lang === "en" ? "Req" : "Bắt buộc"}</span>
+                      </label>
+                      <button
+                        type="button"
+                        className="proj-icon-btn"
+                        aria-label="Xóa thuộc tính"
+                        onClick={() =>
+                          setSampleAttrs((prev) =>
+                            prev.filter((_, i) => i !== idx),
+                          )
+                        }
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <hr className="proj-divider" />
+
+                <div className="proj-danger-zone">
+                  <div>
+                    <strong>
+                      {lang === "en" ? "Delete project" : "Xóa dự án này"}
+                    </strong>
+                    <small>
+                      {lang === "en"
+                        ? "Permanently deletes all samples, assignments, and annotations in this project."
+                        : "Xóa vĩnh viễn toàn bộ mẫu ảnh, phân công và nhãn đã gán của dự án này."}
+                    </small>
+                  </div>
+                  {confirmDelete ? (
+                    <div className="proj-danger-actions">
+                      <button
+                        type="button"
+                        className="proj-btn is-sm"
+                        disabled={busy}
+                        onClick={() => setConfirmDelete(false)}
+                      >
+                        {lang === "en" ? "Cancel" : "Hủy"}
+                      </button>
+                      <button
+                        type="button"
+                        className="proj-btn is-danger is-sm"
+                        disabled={busy}
+                        onClick={() => void handleDelete()}
+                      >
+                        <Trash2 size={13} />
+                        <span>
+                          {lang === "en"
+                            ? "Confirm delete"
+                            : "Xác nhận xóa vĩnh viễn"}
+                        </span>
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="proj-btn is-danger is-sm"
+                      disabled={busy}
+                      onClick={() => setConfirmDelete(true)}
+                    >
+                      <Trash2 size={13} />
+                      <span>{lang === "en" ? "Delete" : "Xóa dự án"}</span>
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+
+          {error && (
+            <div className="proj-alert is-error" role="alert">
+              <AlertCircle size={15} aria-hidden="true" />
+              <span>{error}</span>
+            </div>
+          )}
+        </div>
+
+        <footer className="proj-dialog-foot">
+          <button
+            type="button"
+            className="proj-btn"
+            disabled={busy}
+            onClick={onClose}
+          >
+            {lang === "en" ? "Cancel" : "Hủy"}
+          </button>
+          <button
+            type="button"
+            className="proj-btn is-primary"
+            disabled={busy}
+            onClick={() => void handleSave()}
+          >
+            {busy ? (
+              <Loader2 size={14} className="rp-spin" />
+            ) : (
+              <Check size={14} />
+            )}
+            <span>{lang === "en" ? "Save changes" : "Lưu thay đổi"}</span>
+          </button>
         </footer>
       </div>
     </div>

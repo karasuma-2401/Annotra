@@ -2300,3 +2300,242 @@
   opacity: 0.6;
   cursor: default;
 }
+
+/* =========================================================
+   Full CRUD Controls & Decluttered Header Polish
+   ========================================================= */
+.desk-summary span {
+  white-space: nowrap;
+}
+
+.admin-project-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+
+.desk-tool-pill {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-xs, 4px);
+  border: 1px solid var(--border-strong, #c5cedb);
+  background: var(--bg-surface, #ffffff);
+  color: var(--ink-2, #475467);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.desk-tool-pill:hover {
+  background: var(--bg-hover, #edf1f6);
+  border-color: var(--border-hover, #97a4b7);
+  color: var(--ink, #111827);
+}
+
+.person-role-select {
+  height: 22px;
+  padding: 0 6px;
+  border-radius: var(--radius-xs, 4px);
+  border: 1px solid var(--border, #dce2ea);
+  background: var(--bg-surface, #ffffff);
+  color: var(--ink-2, #475467);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.person-delete {
+  color: var(--danger-ink, #b42318);
+  padding: 0 6px !important;
+}
+
+.person-delete:hover:not(:disabled) {
+  background: var(--danger-soft) !important;
+  border-color: var(--danger-border) !important;
+}
+
+.row-delete-btn {
+  height: 26px;
+  width: 26px;
+  padding: 0;
+  border-radius: var(--radius-xs, 4px);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-3, #667085);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.row-delete-btn:hover:not(:disabled) {
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+  color: var(--danger-ink, #b42318);
+}
+
+.assign-action-btn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-xs, 4px);
+  border: 1px solid var(--border-strong, #c5cedb);
+  background: var(--bg-surface, #ffffff);
+  color: var(--ink-2, #475467);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.assign-action-btn:hover:not(:disabled) {
+  background: var(--bg-hover, #edf1f6);
+  color: var(--ink, #111827);
+}
+
+.assign-action-btn.is-danger {
+  border-color: var(--danger-border);
+  color: var(--danger-ink, #b42318);
+}
+
+.assign-action-btn.is-danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+}
+
+/* =========================================================
+   Full CRUD Controls & Decluttered Admin Header / Tools Strip
+   ========================================================= */
+.desk-summary span {
+  white-space: nowrap;
+}
+
+.admin-project-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.desk-tool-pill {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-xs, 4px);
+  border: 1px solid var(--border-strong, #c5cedb);
+  background: var(--bg-surface, #ffffff);
+  color: var(--ink, #111827);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease;
+}
+
+.desk-tool-pill:hover {
+  background: var(--bg-hover, #edf1f6);
+  border-color: var(--border-hover, #97a4b7);
+}
+
+.desk-tool-pill svg {
+  color: var(--accent-text, #b34317);
+  flex-shrink: 0;
+}
+
+.person-role-select {
+  height: 26px !important;
+  padding: 0 6px !important;
+  border-radius: var(--radius-xs, 4px);
+  border: 1px solid var(--border, #dce2ea);
+  background: var(--bg-surface, #ffffff);
+  color: var(--ink-2, #475467);
+  font: inherit;
+  font-size: 11.5px !important;
+  cursor: pointer;
+}
+
+.person-role-select:hover:not(:disabled) {
+  border-color: var(--border-strong, #c5cedb);
+  color: var(--ink, #111827);
+}
+
+.person-toggle.person-delete {
+  padding: 0 5px;
+  color: var(--ink-3, #667085);
+}
+
+.person-toggle.person-delete:hover:not(:disabled) {
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+  color: var(--danger-ink);
+}
+
+.row-delete-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: var(--radius-xs, 4px);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-3, #667085);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.row-delete-btn:hover:not(:disabled) {
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+  color: var(--danger-ink);
+}
+
+.assign-action-btn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-xs, 4px);
+  border: 1px solid var(--border-strong, #c5cedb);
+  background: var(--bg-surface, #ffffff);
+  color: var(--ink, #111827);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.assign-action-btn:hover:not(:disabled) {
+  background: var(--bg-hover, #edf1f6);
+}
+
+.assign-action-btn.is-danger {
+  border-color: var(--danger-border);
+  color: var(--danger-ink);
+  background: var(--danger-soft);
+}
+
+.assign-action-btn.is-danger:hover:not(:disabled) {
+  background: rgba(220, 38, 38, 0.18);
+}

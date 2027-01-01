@@ -415,6 +415,7 @@ export function ObjectInspector({
                   )}
 
                   <input
+                    aria-label={t("objectNotesPlaceholder")}
                     placeholder={t("objectNotesPlaceholder")}
                     value={o.notes}
                     onChange={(e) => onPatch({ notes: e.target.value })}
