@@ -1,5 +1,5 @@
 const { test, expect } = require("@playwright/test");
-const { login, setup } = require("./team-fixture.cjs");
+const { login, pickSelect, setup } = require("./team-fixture.cjs");
 const zlib = require("node:zlib");
 
 function crc32(buf) {
@@ -161,11 +161,11 @@ test("Full CRUD UI (Project Settings, Sample Delete, Member Role/Delete, Unassig
 
   // Change an existing member's role via dropdown (PATCH /api/members/thao)
   const thaoRole = page.getByLabel("Vai trò của thao");
-  await thaoRole.selectOption("annotator");
+  await pickSelect(page, thaoRole, "annotator");
   await expect(page.getByRole("status").first()).toContainText(
     "Đã đổi vai trò của thao",
   );
-  await thaoRole.selectOption("both");
+  await pickSelect(page, thaoRole, "both");
 
   // 3. Create a custom project, upload 2 images, open Project Settings Modal (Update + Audit!)
   await page.getByRole("button", { name: "Dự án mới" }).click();
@@ -257,7 +257,7 @@ test("Full CRUD UI (Project Settings, Sample Delete, Member Role/Delete, Unassig
 
   // 4. Assign both samples to thao (1-step), then UNASSIGN them via custom ConfirmDialog!
   await page.getByLabel("Chọn tất cả").check();
-  await page.getByLabel("Người 1", { exact: true }).selectOption("thao");
+  await pickSelect(page, page.getByLabel("Người 1", { exact: true }), "thao");
   await page.getByText("Giao việc", { exact: true }).click();
   await expect(page.getByRole("status").first()).toContainText("Đã giao 2 mẫu");
 

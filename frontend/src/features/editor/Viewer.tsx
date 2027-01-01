@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 
 import { useLocale } from "../../shared/i18n";
+import { CustomSelect } from "../../shared/CustomSelect";
 
 import { type SampleComment } from "../projects/types";
 
@@ -506,7 +507,7 @@ export function Viewer(p: Props) {
     const pctY = clip(((by1 - viewY) / viewH) * 100, 6, 86);
     const placeBelow = pctY < 14 && by2 < viewY + viewH * 0.85;
     quickBarStyle = {
-      left: `clamp(124px, ${pctX}%, calc(100% - 124px))`,
+      left: `clamp(min(124px, 50%), ${pctX}%, max(50%, calc(100% - 124px)))`,
       top: placeBelow
         ? `${clip(((by2 - viewY) / viewH) * 100, 12, 92)}%`
         : `${pctY}%`,
@@ -1174,18 +1175,13 @@ export function Viewer(p: Props) {
             aria-label={selectedBox.cls}
           >
             {p.onQuickClass && (
-              <select
-                aria-label={t("classField")}
+              <CustomSelect
+                ariaLabel={t("classField")}
                 className="canvas-quick-select"
                 value={selectedBox.cls}
-                onChange={(e) => p.onQuickClass?.(selectedBox, e.target.value)}
-              >
-                {p.classes.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => p.onQuickClass?.(selectedBox, v)}
+                options={p.classes.map((c) => ({ value: c, label: c }))}
+              />
             )}
             {selectedBox.source !== null &&
               selectedBox.decision !== "accepted" &&

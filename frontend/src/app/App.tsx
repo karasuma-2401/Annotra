@@ -49,6 +49,7 @@ import { AccountTools } from "../features/account/AccountTools";
 
 import { Editor } from "../features/editor/Editor";
 import { ResizeHandle, useLayoutSizes } from "../shared/ResizeHandle";
+import { CustomSelect } from "../shared/CustomSelect";
 
 export function App() {
   const { t, lang } = useLocale();
@@ -399,16 +400,17 @@ export function App() {
                     </button>
                   )}
                 </div>
-                <select
-                  aria-label={t("filterAria")}
+                <CustomSelect
+                  ariaLabel={t("filterAria")}
                   value={filter}
-                  onChange={(e) => F(e.target.value)}
-                >
-                  <option value="all">{t("filterAll")}</option>
-                  <option value="todo">{t("filterTodo")}</option>
-                  <option value="draft">{t("filterDraft")}</option>
-                  <option value="done">{t("filterDone")}</option>
-                </select>
+                  onChange={(v) => F(v)}
+                  options={[
+                    { value: "all", label: t("filterAll") },
+                    { value: "todo", label: t("filterTodo") },
+                    { value: "draft", label: t("filterDraft") },
+                    { value: "done", label: t("filterDone") },
+                  ]}
+                />
               </div>
               <div className="queue-list">
                 {filteredTasks.map((job) => (

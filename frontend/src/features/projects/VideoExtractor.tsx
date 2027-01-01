@@ -1,6 +1,7 @@
 import { useState, useRef } from "react";
 import { Film, Scissors, Check, Loader2, AlertCircle } from "lucide-react";
 import { useLocale } from "../../shared/i18n";
+import { CustomSelect } from "../../shared/CustomSelect";
 
 function computeCanvasDhash(
   ctx: CanvasRenderingContext2D,
@@ -194,17 +195,18 @@ export function VideoExtractor({
       <div className="vid-controls">
         <label>
           <span>FPS</span>
-          <select
-            aria-label="Tốc độ trích xuất FPS"
-            value={fps}
+          <CustomSelect
+            ariaLabel="Tốc độ trích xuất FPS"
+            value={String(fps)}
             disabled={extracting}
-            onChange={(e) => setFps(Number(e.target.value))}
-          >
-            <option value={0.5}>0.5 fps (1 ảnh / 2s)</option>
-            <option value={1}>1 fps (1 ảnh / giây)</option>
-            <option value={2}>2 fps (2 ảnh / giây)</option>
-            <option value={5}>5 fps</option>
-          </select>
+            onChange={(v) => setFps(Number(v))}
+            options={[
+              { value: "0.5", label: "0.5 fps" },
+              { value: "1", label: "1 fps" },
+              { value: "2", label: "2 fps" },
+              { value: "5", label: "5 fps" },
+            ]}
+          />
         </label>
         <label>
           <span>{lang === "en" ? "Max frames" : "Tối đa"}</span>

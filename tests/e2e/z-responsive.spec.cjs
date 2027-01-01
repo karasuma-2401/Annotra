@@ -68,6 +68,48 @@ test("Responsive audit for Admin and Editor across 4 breakpoints", async ({
     await page.screenshot({ path: `private/resp-admin-${vp.name}.png` });
   }
 
+  // Drag-resize audit on desktop (1280x720): narrow people pane (220px), custom combobox, user menu alignment
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.waitForTimeout(120);
+  expect(await page.locator("select").count()).toBe(0);
+
+  // Drag people pane to min width (220px) & verify header + pills stay single-line
+  const peopleHandle = page.getByRole("separator", {
+    name: "Thay đổi độ rộng cột thành viên",
+  });
+  const phBox = await peopleHandle.boundingBox();
+  await page.mouse.move(phBox.x + phBox.width / 2, phBox.y + phBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(phBox.x - 160, phBox.y + phBox.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForTimeout(100);
+  const peopleHeadBox = await page.locator(".people-head").boundingBox();
+  const peopleMetaBox = await page.locator(".people-meta").boundingBox();
+  expect(peopleHeadBox.height).toBeLessThanOrEqual(46);
+  expect(peopleMetaBox.height).toBeLessThanOrEqual(26);
+  await page.screenshot({ path: "private/resp-drag-people-min.png" });
+  await peopleHandle.dblclick();
+
+  // Verify custom combobox opens cleanly via portal
+  await page.locator(".work-filter-select").click();
+  await expect(page.locator(".cselect-popover")).toBeVisible();
+  await page.screenshot({ path: "private/resp-custom-combobox.png" });
+  await page.keyboard.press("Escape");
+
+  // Verify user menu items align cleanly on the left edge
+  await page.locator(".admin-user-btn").click();
+  await expect(page.locator(".admin-user-menu")).toBeVisible();
+  const acctBox = await page
+    .locator(".admin-user-menu .at-trigger")
+    .boundingBox();
+  const logoutBox = await page
+    .locator(".admin-user-menu .admin-user-logout")
+    .boundingBox();
+  expect(Math.abs(acctBox.x - logoutBox.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(acctBox.width - logoutBox.width)).toBeLessThanOrEqual(2);
+  await page.screenshot({ path: "private/resp-user-menu-aligned.png" });
+  await page.keyboard.press("Escape");
+
   const edCtx = await browser.newContext({
     baseURL: "http://127.0.0.1:18761",
     viewport: { width: 1280, height: 720 },
@@ -75,6 +117,26 @@ test("Responsive audit for Admin and Editor across 4 breakpoints", async ({
   const edPage = await edCtx.newPage();
   await login(edPage, "alice");
   await edPage.locator(".viewer").first().waitFor();
+
+  // Drag Editor inspector narrow (248px) and wide (420px) + verify zero clipping/wrapping
+  expect(await edPage.locator("select").count()).toBe(0);
+  const inspTabs = await edPage.locator(".insp-tab").first().boundingBox();
+  expect(inspTabs.height).toBeLessThanOrEqual(40);
+  const inspHandle = edPage.getByRole("separator", {
+    name: /thuộc tính|inspector/i,
+  });
+  const ihBox = await inspHandle.boundingBox();
+  await edPage.mouse.move(ihBox.x + ihBox.width / 2, ihBox.y + ihBox.height / 2);
+  await edPage.mouse.down();
+  await edPage.mouse.move(ihBox.x - 160, ihBox.y + ihBox.height / 2, { steps: 6 });
+  await edPage.mouse.up();
+  await edPage.waitForTimeout(100);
+  const tightEd = await measureLayout(edPage, "editor-drag-wide-insp");
+  expect(tightEd.docOverflowX).toBe(false);
+  expect(tightEd.editorBar.h).toBeLessThanOrEqual(46);
+  expect(tightEd.editorFooter.overflowX).toBe(false);
+  await edPage.screenshot({ path: "private/resp-drag-editor-tight.png" });
+  await inspHandle.dblclick();
 
   for (const vp of VIEWPORTS) {
     await edPage.setViewportSize({ width: vp.width, height: vp.height });

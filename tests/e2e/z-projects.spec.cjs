@@ -1,5 +1,5 @@
 const { test, expect } = require("@playwright/test");
-const { login, logoutUser, setup } = require("./team-fixture.cjs");
+const { login, logoutUser, pickSelect, setup } = require("./team-fixture.cjs");
 const { execFileSync } = require("node:child_process");
 
 function makeSamplePngBuffer() {
@@ -63,7 +63,7 @@ test("multi-project wizard, web image upload, 1-step assignment, and classificat
   // Single-step assignment: Người 2 dropdown must not be shown
   await page.getByLabel("Chọn tất cả").check();
   await expect(page.getByLabel("Người 2", { exact: true })).toHaveCount(0);
-  await page.getByLabel("Người 1", { exact: true }).selectOption("thao");
+  await pickSelect(page, page.getByLabel("Người 1", { exact: true }), "thao");
   await page.getByText("Giao việc", { exact: true }).click();
   await expect(page.getByRole("status").first()).toContainText(
     "Đã giao 1 mẫu cho thao",
@@ -77,7 +77,7 @@ test("multi-project wizard, web image upload, 1-step assignment, and classificat
   // Log in as thao, switch to Weather Check project, classify with hotkey 1, submit!
   await logoutUser(page);
   await login(page, "thao");
-  await page.locator(".proj-switcher-select").selectOption(created.id);
+  await pickSelect(page, page.locator(".proj-switcher-select"), created.id);
   await expect(page.locator(".task-id")).toHaveText("cloudy_01");
   await expect(page.locator(".clf-panel")).toBeVisible();
   await page.keyboard.press("1");

@@ -20,7 +20,7 @@ export const DEFAULT_LAYOUT_SIZES: LayoutSizes = {
 };
 
 const BOUNDS: Record<keyof LayoutSizes, [number, number]> = {
-  rail: [128, 250],
+  rail: [136, 250],
   people: [220, 480],
   queue: [176, 420],
   inspector: [248, 540],

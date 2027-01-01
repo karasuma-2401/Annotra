@@ -19,6 +19,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { StageBadge } from "./StageBadge";
+import { CustomSelect } from "../../shared/CustomSelect";
 import type { useReview } from "./useReview";
 
 export function ReviewTab({
@@ -99,19 +100,16 @@ export function ReviewTab({
           )}
         </div>
 
-        <select
+        <CustomSelect
           className="insights-select"
           value={reviewBatchFilter}
-          onChange={(e) => setReviewBatchFilter(e.target.value)}
-          aria-label="Lọc lô trong Trung tâm duyệt"
-        >
-          <option value="all">Tất cả lô</option>
-          {uniqueBatches.map((batch) => (
-            <option key={batch} value={batch}>
-              {batch}
-            </option>
-          ))}
-        </select>
+          onChange={setReviewBatchFilter}
+          ariaLabel="Lọc lô trong Trung tâm duyệt"
+          options={[
+            { value: "all", label: "Tất cả lô" },
+            ...uniqueBatches.map((batch) => ({ value: batch, label: batch })),
+          ]}
+        />
 
         <div className="insights-toolbar-right">
           <span className="insights-count-label">

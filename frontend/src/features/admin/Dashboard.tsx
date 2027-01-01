@@ -41,6 +41,7 @@ import {
 import { CommandPalette, type CommandItem, useProUi } from "../../shared/ProUi";
 
 import { ResizeHandle, useLayoutSizes } from "../../shared/ResizeHandle";
+import { CustomSelect } from "../../shared/CustomSelect";
 
 import { Editor } from "../editor/Editor";
 
@@ -835,11 +836,7 @@ export function Dashboard() {
             onClick={() => setCmdOpen(true)}
           >
             <Search size={13} aria-hidden="true" />
-            <span>
-              {lang === "en"
-                ? "Search projects, samples, actions…"
-                : "Tìm nhanh dự án, mã ảnh, lệnh…"}
-            </span>
+            <span>{lang === "en" ? "Search…" : "Tìm kiếm…"}</span>
             <kbd>Ctrl+K</kbd>
           </button>
 
@@ -1484,18 +1481,20 @@ export function Dashboard() {
                         <input
                           name="name"
                           aria-label="Tên tài khoản mời"
-                          placeholder="Tên tài khoản (nhiều người cách bằng dấu phẩy)"
+                          placeholder="Tên tài khoản (cách bằng dấu phẩy)"
                           required
                           minLength={2}
                           maxLength={512}
                         />
-                        <select aria-label="Vai trò" name="role">
-                          {Object.entries(roles).map(([k, v]) => (
-                            <option key={k} value={k}>
-                              {v}
-                            </option>
-                          ))}
-                        </select>
+                        <CustomSelect
+                          ariaLabel="Vai trò"
+                          name="role"
+                          defaultValue="both"
+                          options={Object.entries(roles).map(([k, v]) => ({
+                            value: k,
+                            label: v,
+                          }))}
+                        />
                         <Button
                           disabled={busy}
                           variant="soft"
@@ -1638,10 +1637,7 @@ export function Dashboard() {
                         Đang tải danh sách thành viên…
                       </div>
                     ) : !members.length ? (
-                      <div className="people-empty">
-                        Chưa có thành viên. Mở mục Mời thành viên để cấp mã kích
-                        hoạt.
-                      </div>
+                      <div className="people-empty">Chưa có thành viên.</div>
                     ) : (
                       memberLoads.map(
                         ({ member: m, total, done, remaining }) => {
@@ -1714,13 +1710,12 @@ export function Dashboard() {
                                     Chờ kích hoạt
                                   </span>
                                 ) : (
-                                  <select
+                                  <CustomSelect
                                     className="person-role-select"
-                                    aria-label={`Vai trò của ${m.name}`}
+                                    ariaLabel={`Vai trò của ${m.name}`}
                                     disabled={busy}
                                     value={m.role}
-                                    onChange={(e) => {
-                                      const nextRole = e.target.value;
+                                    onChange={(nextRole) => {
                                       void run(async () => {
                                         await request(
                                           "members/" +
@@ -1733,13 +1728,10 @@ export function Dashboard() {
                                         );
                                       });
                                     }}
-                                  >
-                                    {Object.entries(roles).map(([k, v]) => (
-                                      <option key={k} value={k}>
-                                        {v}
-                                      </option>
-                                    ))}
-                                  </select>
+                                    options={Object.entries(roles).map(
+                                      ([k, v]) => ({ value: k, label: v }),
+                                    )}
+                                  />
                                 )}
                                 {!m.active && (
                                   <span className="person-locked-tag">
@@ -1895,20 +1887,22 @@ export function Dashboard() {
                           </button>
                         )}
                       </div>
-                      <select
-                        aria-label="Lọc trạng thái phân công"
+                      <CustomSelect
+                        className="work-filter-select"
+                        ariaLabel="Lọc trạng thái phân công"
                         value={filter}
-                        onChange={(e) => {
-                          F(e.target.value);
+                        onChange={(v) => {
+                          F(v);
                           S({});
                         }}
-                      >
-                        <option value="all">Tất cả</option>
-                        <option value="free">Chưa giao</option>
-                        <option value="independent">Độc lập</option>
-                        <option value="two">Hai bước</option>
-                        <option value="requested">Yêu cầu mở khóa</option>
-                      </select>
+                        options={[
+                          { value: "all", label: "Tất cả" },
+                          { value: "free", label: "Chưa giao" },
+                          { value: "independent", label: "Độc lập" },
+                          { value: "two", label: "Hai bước" },
+                          { value: "requested", label: "Yêu cầu mở khóa" },
+                        ]}
+                      />
                       <div
                         className="work-view-switch"
                         role="group"
@@ -2367,32 +2361,35 @@ export function Dashboard() {
                         >
                           Bỏ chọn
                         </button>
-                        <select
-                          aria-label="Người 1"
+                        <CustomSelect
+                          ariaLabel="Người 1"
                           value={a}
-                          onChange={(e) => {
-                            A(e.target.value);
+                          placeholder="Người gán"
+                          onChange={(v) => {
+                            A(v);
                             B("");
                           }}
-                        >
-                          <option value="">Người gán</option>
-                          {members
-                            .filter((m) => eligible(m, "annotator"))
-                            .map((m) => (
-                              <option key={m.name}>{m.name}</option>
-                            ))}
-                        </select>
+                          options={[
+                            { value: "", label: "Người gán" },
+                            ...members
+                              .filter((m) => eligible(m, "annotator"))
+                              .map((m) => ({ value: m.name, label: m.name })),
+                          ]}
+                        />
                         {!isSingleWorkflow && (
-                          <select
-                            aria-label="Người 2"
+                          <CustomSelect
+                            ariaLabel="Người 2"
                             value={b}
-                            onChange={(e) => B(e.target.value)}
-                          >
-                            <option value="">Người thứ hai</option>
-                            {second.map((m) => (
-                              <option key={m.name}>{m.name}</option>
-                            ))}
-                          </select>
+                            placeholder="Người thứ hai"
+                            onChange={(v) => B(v)}
+                            options={[
+                              { value: "", label: "Người thứ hai" },
+                              ...second.map((m) => ({
+                                value: m.name,
+                                label: m.name,
+                              })),
+                            ]}
+                          />
                         )}
                         <Button
                           size="2"
@@ -2497,8 +2494,7 @@ export function Dashboard() {
                     ) : (
                       <small className="work-hint">
                         <Lock aria-hidden="true" />
-                        Chọn mẫu để giao hoặc điều chuyển. Các mẫu đã bắt đầu
-                        được khóa.
+                        Chọn mẫu để phân công.
                       </small>
                     )}
                   </div>
@@ -2651,8 +2647,8 @@ export function Dashboard() {
                     <Info size={14} aria-hidden="true" />
                     <span>
                       {transferRow.mode === "independent"
-                        ? "Quy trình độc lập (mù): người thay thế bắt đầu mới từ đầu để đảm bảo độc lập; lịch sử gốc vẫn được lưu giữ."
-                        : "Quy trình hai bước: bản nháp hiện tại sẽ được sao chép sang người thay thế để tiếp tục; lịch sử gốc vẫn được lưu giữ."}
+                        ? "Quy trình độc lập: người thay thế bắt đầu mới, lịch sử gốc được giữ lại."
+                        : "Quy trình hai bước: bản nháp hiện tại được sao chép sang người thay thế."}
                     </span>
                   </div>
 
@@ -2660,24 +2656,21 @@ export function Dashboard() {
                     <label htmlFor={transferFromId}>
                       Người chưa hoàn thành cần chuyển
                     </label>
-                    <select
+                    <CustomSelect
                       id={transferFromId}
+                      ariaLabel="Người chưa hoàn thành cần chuyển"
                       value={activeParticipant?.name || ""}
                       disabled={busy || transferParticipants.length <= 1}
-                      onChange={(e) => {
-                        setTransferFrom(e.target.value);
+                      onChange={(v) => {
+                        setTransferFrom(v);
                         setTransferTo("");
                         setTransferError("");
                       }}
-                    >
-                      {transferParticipants.map((p) => (
-                        <option key={p.name} value={p.name}>
-                          {p.name} (Người {p.slot} ·{" "}
-                          {p.requiredRole === "reviewer" ? "Duyệt" : "Gán nhãn"}
-                          )
-                        </option>
-                      ))}
-                    </select>
+                      options={transferParticipants.map((p) => ({
+                        value: p.name,
+                        label: `${p.name} (Người ${p.slot} · ${p.requiredRole === "reviewer" ? "Duyệt" : "Gán nhãn"})`,
+                      }))}
+                    />
                   </div>
 
                   <div className="transfer-field">
@@ -2692,27 +2685,33 @@ export function Dashboard() {
                         </small>
                       )}
                     </div>
-                    <select
+                    <CustomSelect
                       id={transferToId}
+                      ariaLabel="Thành viên thay thế"
                       value={transferTo}
                       disabled={busy || !transferCandidates.length}
-                      required
-                      onChange={(e) => {
-                        setTransferTo(e.target.value);
+                      placeholder={
+                        transferCandidates.length
+                          ? "Chọn thành viên…"
+                          : "Không có thành viên phù hợp"
+                      }
+                      onChange={(v) => {
+                        setTransferTo(v);
                         setTransferError("");
                       }}
-                    >
-                      <option value="">
-                        {transferCandidates.length
-                          ? "Chọn thành viên thay thế…"
-                          : "Không có thành viên phù hợp"}
-                      </option>
-                      {transferCandidates.map((m) => (
-                        <option key={m.name} value={m.name}>
-                          {m.name} ({roles[m.role] || m.role})
-                        </option>
-                      ))}
-                    </select>
+                      options={[
+                        {
+                          value: "",
+                          label: transferCandidates.length
+                            ? "Chọn thành viên…"
+                            : "Không có thành viên phù hợp",
+                        },
+                        ...transferCandidates.map((m) => ({
+                          value: m.name,
+                          label: `${m.name} (${roles[m.role] || m.role})`,
+                        })),
+                      ]}
+                    />
                     {!transferCandidates.length && (
                       <small className="transfer-hint">
                         Cần thành viên đang hoạt động, đã kích hoạt, đúng vai

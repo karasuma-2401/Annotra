@@ -38,6 +38,14 @@ async function activateByLink(page, link, expectedName) {
   await page.locator("form .rt-Button").click();
   await page.locator("header").waitFor({ timeout: 6000 });
 }
+async function pickSelect(page, trigger, value) {
+  await trigger.click();
+  const popover = page.locator(".cselect-popover").last();
+  await popover.waitFor({ state: "visible" });
+  const opt = popover.locator(`[role="option"][data-value="${value}"]`);
+  await opt.click();
+}
+
 async function logoutUser(page) {
   const adminMenu = page.locator(".admin-user-btn");
   if (await adminMenu.isVisible().catch(() => false)) {
@@ -120,8 +128,8 @@ async function setup(page, asUser = "alice") {
       await page.locator("summary").click();
       await page.getByLabel("Làm mới").click();
       await page.getByLabel("Chọn tất cả").check();
-      await page.getByLabel("Người 1", { exact: true }).selectOption("alice");
-      await page.getByLabel("Người 2", { exact: true }).selectOption("bob");
+      await pickSelect(page, page.getByLabel("Người 1", { exact: true }), "alice");
+      await pickSelect(page, page.getByLabel("Người 2", { exact: true }), "bob");
       await page.getByText("Giao việc", { exact: true }).click();
       await expect(page.getByRole("status").first()).toContainText("Đã giao");
       await page.screenshot({ path: "private/dashboard.png" });
@@ -132,4 +140,4 @@ async function setup(page, asUser = "alice") {
   await logoutUser(page);
   await login(page, asUser);
 }
-module.exports = { login, logoutUser, activateByLink, setup };
+module.exports = { login, logoutUser, pickSelect, activateByLink, setup };

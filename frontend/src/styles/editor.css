@@ -3845,14 +3845,28 @@ select option {
 }
 
 /* =========================================================
-   Responsive Polish: Annotator & Reviewer Editor across Laptop / Tablet / Mobile
+   Responsive Polish: Editor across Viewports + Drag-Resize Container Queries
    ========================================================= */
 .queue {
-  flex: 0 0 var(--queue-w, 228px);
+  flex: 0 0 clamp(176px, var(--queue-w, 228px), 28vw);
+  container-type: inline-size;
+  container-name: queue;
+}
+
+.editor-column {
+  container-type: inline-size;
+  container-name: editor-col;
 }
 
 .inspector {
-  flex: 0 0 var(--inspector-w, 284px);
+  flex: 0 0 clamp(248px, var(--inspector-w, 284px), 34vw);
+  container-type: inline-size;
+  container-name: inspector;
+}
+
+.viewer {
+  container-type: inline-size;
+  container-name: viewer;
 }
 
 .viewer.is-pair-lead {
@@ -3865,6 +3879,93 @@ select option {
 
 .canvas-quick-bar {
   max-width: calc(100% - 12px);
+}
+
+@container queue (max-width: 205px) {
+  .panel-head {
+    padding: 0 8px;
+    gap: 5px;
+  }
+  .queue-controls {
+    padding: 8px 8px 6px;
+  }
+  .queue-item {
+    padding: 5px 6px;
+    gap: 5px;
+    font-size: 12px;
+  }
+}
+
+@container editor-col (max-width: 920px) {
+  .editor-wf-btn span,
+  .pair-view-btn span {
+    display: none;
+  }
+  .editor-wf-btn,
+  .pair-view-btn {
+    padding: 0 7px !important;
+  }
+  .editor-bar {
+    flex-wrap: nowrap !important;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 5px !important;
+  }
+  .editor-bar::-webkit-scrollbar {
+    display: none;
+  }
+  .editor-bar > * {
+    flex-shrink: 0;
+  }
+}
+
+@container editor-col (max-width: 640px) {
+  .editor-bar {
+    padding: 3px 6px !important;
+    gap: 4px !important;
+  }
+  .meta-step,
+  .timer-readout,
+  .footer-status,
+  .footer-readiness {
+    display: none !important;
+  }
+}
+
+@container inspector (max-width: 320px) {
+  .insp-tab {
+    padding: 0 6px !important;
+    font-size: 11.5px !important;
+    gap: 4px !important;
+    white-space: nowrap !important;
+  }
+  .insp-tab-badge {
+    white-space: nowrap !important;
+    padding: 0 5px !important;
+    font-size: 10px !important;
+  }
+}
+
+@container inspector (max-width: 270px) {
+  .inspector-section {
+    padding: 10px;
+  }
+  .coords {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container viewer (max-width: 270px) {
+  .caption-dim,
+  .caption-pos {
+    display: none;
+  }
+  .canvas-quick-bar {
+    flex-wrap: wrap;
+    justify-content: center;
+    padding: 3px;
+    gap: 3px;
+  }
 }
 
 .insp-mobile-close {

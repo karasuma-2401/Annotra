@@ -7,6 +7,7 @@ import {
 } from "./report";
 import { X, Search, Filter, Inbox, ArrowUpDown } from "lucide-react";
 import { StageBadge } from "./StageBadge";
+import { CustomSelect } from "../../shared/CustomSelect";
 import type { useProgress } from "./useProgress";
 
 export function ProgressTab({
@@ -150,62 +151,61 @@ export function ProgressTab({
           )}
         </div>
 
-        <select
+        <CustomSelect
           className="insights-select"
           value={batchFilter}
-          onChange={(e) => setBatchFilter(e.target.value)}
-          aria-label="Lọc theo lô"
-        >
-          <option value="all">Tất cả lô</option>
-          {batchSummaries.map((b) => (
-            <option key={b.batch} value={b.batch}>
-              {b.batch} ({b.total})
-            </option>
-          ))}
-        </select>
+          onChange={setBatchFilter}
+          ariaLabel="Lọc theo lô"
+          options={[
+            { value: "all", label: "Tất cả lô" },
+            ...batchSummaries.map((b) => ({
+              value: b.batch,
+              label: `${b.batch} (${b.total})`,
+            })),
+          ]}
+        />
 
-        <select
+        <CustomSelect
           className="insights-select"
           value={stageFilter}
-          onChange={(e) => setStageFilter(e.target.value as "all" | Stage)}
-          aria-label="Lọc theo trạng thái"
-        >
-          <option value="all">Tất cả trạng thái</option>
-          {STAGE_ORDER.map((stage) => (
-            <option key={stage} value={stage}>
-              {STAGE_LABEL[stage]} ({stageCounts[stage]})
-            </option>
-          ))}
-        </select>
+          onChange={(v) => setStageFilter(v as "all" | Stage)}
+          ariaLabel="Lọc theo trạng thái"
+          options={[
+            { value: "all", label: "Tất cả trạng thái" },
+            ...STAGE_ORDER.map((stage) => ({
+              value: stage,
+              label: `${STAGE_LABEL[stage]} (${stageCounts[stage]})`,
+            })),
+          ]}
+        />
 
         {uniqueModes.length > 0 && (
-          <select
+          <CustomSelect
             className="insights-select"
             value={modeFilter}
-            onChange={(e) => setModeFilter(e.target.value)}
-            aria-label="Lọc theo quy trình"
-          >
-            <option value="all">Tất cả quy trình</option>
-            {uniqueModes.map((m) => (
-              <option key={m} value={m}>
-                {formatModeLabel(m)}
-              </option>
-            ))}
-          </select>
+            onChange={setModeFilter}
+            ariaLabel="Lọc theo quy trình"
+            options={[
+              { value: "all", label: "Tất cả quy trình" },
+              ...uniqueModes.map((m) => ({
+                value: m,
+                label: formatModeLabel(m),
+              })),
+            ]}
+          />
         )}
 
-        <select
+        <CustomSelect
           className="insights-select"
           value={runFilter}
-          onChange={(e) =>
-            setRunFilter(e.target.value as "all" | "with_run" | "no_run")
-          }
-          aria-label="Lọc theo lượt chạy"
-        >
-          <option value="all">Mọi lượt chạy</option>
-          <option value="with_run">Đã có lượt chạy</option>
-          <option value="no_run">Chưa có lượt chạy</option>
-        </select>
+          onChange={(v) => setRunFilter(v as "all" | "with_run" | "no_run")}
+          ariaLabel="Lọc theo lượt chạy"
+          options={[
+            { value: "all", label: "Mọi lượt chạy" },
+            { value: "with_run", label: "Đã có lượt chạy" },
+            { value: "no_run", label: "Chưa có lượt chạy" },
+          ]}
+        />
 
         <div className="insights-toolbar-right">
           {hasActiveProgressFilters && (

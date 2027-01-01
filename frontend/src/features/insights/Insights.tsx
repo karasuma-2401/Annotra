@@ -10,8 +10,6 @@ import {
 import { useState, useRef, useCallback } from "react";
 import {
   BarChart3,
-  ChevronUp,
-  ChevronDown,
   RefreshCw,
   Download,
   X,
@@ -129,11 +127,6 @@ export default function Insights({
             <span className="insights-trigger-badge">
               {stageCounts.done}/{rows.length}
             </span>
-          )}
-          {isOpen ? (
-            <ChevronUp size={14} aria-hidden="true" />
-          ) : (
-            <ChevronDown size={14} aria-hidden="true" />
           )}
         </button>
       </div>

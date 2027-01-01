@@ -119,16 +119,16 @@ test("Wave 3 Data Engine & ML Pro (Health, Snapshots, COCO Import, Error Analysi
   await page.screenshot({ path: "private/wave3-data-health.png" });
 
   // 5. Snapshots & Group-Aware Split tab
-  await page.getByRole("tab", { name: "Snapshots và Chia tập" }).click();
+  await page.getByRole("tab", { name: "Snapshots" }).click();
   await page.getByPlaceholder("vd: v1.0-uav-baseline").fill("v1.0-uav");
-  await page.getByRole("button", { name: "Đóng băng Snapshot" }).click();
+  await page.getByRole("button", { name: "Tạo Snapshot" }).click();
   await expect(
     page.locator(".trash-row", { hasText: "v1.0-uav" }),
   ).toBeVisible();
   await page.screenshot({ path: "private/wave3-snapshots.png" });
 
   // 6. Import COCO JSON annotations
-  await page.getByRole("tab", { name: "Nhập nhãn và AI" }).click();
+  await page.getByRole("tab", { name: "Nhập và AI" }).click();
   const coco = {
     images: [{ id: 1, file_name: "camA_002.png", width: 240, height: 180 }],
     categories: [{ id: 1, name: "person" }],
@@ -146,7 +146,7 @@ test("Wave 3 Data Engine & ML Pro (Health, Snapshots, COCO Import, Error Analysi
   );
 
   // 7. Model Error Analysis (FP / FN)
-  await page.getByRole("tab", { name: "Phân tích lỗi (FP/FN)" }).click();
+  await page.getByRole("tab", { name: "Lỗi Model" }).click();
   const preds = [
     {
       sample_id: "camA_002",

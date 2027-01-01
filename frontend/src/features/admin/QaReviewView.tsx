@@ -125,16 +125,20 @@ export function QaReviewView({
         <div>
           <h1>
             <ShieldCheck size={18} aria-hidden="true" />{" "}
-            {lang === "en" ? "QA Review Queue" : "Hàng đợi duyệt QA"}
+            {lang === "en" ? "QA Review" : "Duyệt QA"}
           </h1>
           <small>
             {queue.supports_iaa
               ? lang === "en"
-                ? "Consensus (IAA) workflow active — showing agreement scores alongside comments and rework flags."
-                : "Quy trình Độc lập (IAA) đang bật — hỗ trợ lọc mẫu IAA thấp, ghi chú mở và duyệt nhanh."
-              : lang === "en"
-                ? `Workflow: ${queue.workflow} — inspect completed samples, resolve pinned comments, approve or return with 1 click.`
-                : `Quy trình hiện tại: ${queue.workflow === "single" ? "1 bước" : "2 bước"} — kiểm tra nhanh mẫu đã làm, duyệt hoặc trả lại kèm lý do.`}
+                ? "Consensus (IAA)"
+                : "Độc lập (IAA)"
+              : queue.workflow === "single"
+                ? lang === "en"
+                  ? "1-step workflow"
+                  : "Quy trình 1 bước"
+                : lang === "en"
+                  ? "2-step workflow"
+                  : "Quy trình 2 bước"}
           </small>
         </div>
         <button
@@ -170,9 +174,7 @@ export function QaReviewView({
 
       {items.length === 0 ? (
         <div className="trash-empty">
-          {lang === "en"
-            ? "No samples match this QA filter."
-            : "Không có mẫu nào thuộc bộ lọc QA này."}
+          {lang === "en" ? "No matching samples." : "Không có mẫu nào."}
         </div>
       ) : (
         <div className="qa-list">

@@ -402,3 +402,231 @@
     display: none;
   }
 }
+
+/* Custom Accessible Combobox (replaces native browser <select>) */
+.cselect-trigger {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 9px;
+  border-radius: var(--radius-xs, 4px);
+  border: 1px solid var(--border-strong, #c5cedb);
+  background: var(--bg-input, #ffffff);
+  color: var(--ink, #111827);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  cursor: pointer;
+  text-align: left;
+  transition:
+    border-color 0.12s ease,
+    background-color 0.12s ease,
+    box-shadow 0.12s ease;
+}
+
+.cselect-trigger:hover:not(:disabled) {
+  border-color: var(--border-hover, #97a4b7);
+  background: var(--bg-input-hover, #fbfcfe);
+}
+
+.cselect-trigger.is-open,
+.cselect-trigger:focus-visible {
+  outline: none;
+  border-color: var(--accent-solid, #c75121);
+  box-shadow: 0 0 0 3px var(--focus-ring, rgba(199, 81, 33, 0.16));
+}
+
+.cselect-trigger:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.cselect-trigger.is-placeholder .cselect-label {
+  color: var(--ink-3, #667085);
+  font-weight: 400;
+}
+
+.cselect-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cselect-chevron {
+  flex-shrink: 0;
+  color: var(--ink-3, #667085);
+  transition: transform 0.14s ease;
+}
+
+.cselect-chevron.is-open {
+  transform: rotate(180deg);
+  color: var(--accent-text, #b34317);
+}
+
+/* Context-specific heights */
+.app .cselect-trigger {
+  height: 29px;
+  padding: 0 8px;
+}
+
+.canvas-quick-bar .cselect-trigger.canvas-quick-select {
+  width: auto;
+  min-width: 84px;
+  max-width: 148px;
+  height: 24px;
+  padding: 0 7px;
+  font-size: 11.5px;
+}
+
+.proj-switcher .cselect-trigger.proj-switcher-select {
+  height: 100%;
+  padding: 0;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  font-weight: 600;
+  color: var(--ink, #111827);
+}
+
+.gal-filter-bar .cselect-trigger {
+  width: auto;
+  min-width: 150px;
+  height: 28px;
+}
+
+.work-controls .cselect-trigger.work-filter-select {
+  width: auto;
+  min-width: 132px;
+}
+
+.assign .cselect-trigger {
+  width: auto;
+  min-width: 122px;
+  height: 30px;
+}
+
+.insights-select.cselect-trigger {
+  width: auto;
+  min-width: 132px;
+  height: 28px;
+  font-size: 12px;
+}
+
+.person-role-select.cselect-trigger {
+  height: 28px;
+  font-size: 12px;
+}
+
+/* Floating Popover Listbox */
+.cselect-popover {
+  z-index: 1650;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong, #c5cedb);
+  background: var(--bg-surface, #ffffff);
+  color: var(--ink, #111827);
+  box-shadow:
+    0 12px 32px rgba(15, 23, 42, 0.18),
+    0 2px 6px rgba(15, 23, 42, 0.08);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.cselect-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 7px;
+  border-bottom: 1px solid var(--border, #dce2ea);
+  color: var(--ink-3, #667085);
+}
+
+.cselect-search input {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--ink, #111827);
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.cselect-list {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.cselect-option {
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink, #111827);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 450;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.08s ease;
+}
+
+.cselect-option:hover:not(:disabled),
+.cselect-option.is-active:not(:disabled) {
+  background: var(--bg-hover, #edf1f6);
+}
+
+.cselect-option.is-selected {
+  background: var(--accent-soft, rgba(199, 81, 33, 0.1));
+  color: var(--accent-text, #b34317);
+  font-weight: 600;
+}
+
+.cselect-option.is-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.cselect-option-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.cselect-option-text > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cselect-option-hint {
+  font-size: 11px;
+  color: var(--ink-3, #667085);
+  font-weight: 400;
+}
+
+.cselect-check {
+  color: var(--accent-solid, #c75121);
+  flex-shrink: 0;
+}
+
+.cselect-empty {
+  padding: 10px 8px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ink-3, #667085);
+}

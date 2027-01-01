@@ -1,4 +1,4 @@
-const { login, setup } = require("./team-fixture.cjs");
+const { login, pickSelect, setup } = require("./team-fixture.cjs");
 const { test, expect } = require("@playwright/test");
 test("review and handoff", async ({ page }) => {
   test.setTimeout(90000);
@@ -7,13 +7,13 @@ test("review and handoff", async ({ page }) => {
     .locator(".inspector")
     .getByRole("button", { name: "Giữ gợi ý" })
     .click();
-  await page.getByLabel("Đối tượng cứu hộ").selectOption("true");
-  await page.getByLabel("Nguồn gốc").selectOption("true");
-  await page.getByLabel("Che khuất").selectOption("none");
+  await pickSelect(page, page.getByLabel("Đối tượng cứu hộ"), "true");
+  await pickSelect(page, page.getByLabel("Nguồn gốc"), "true");
+  await pickSelect(page, page.getByLabel("Che khuất"), "none");
   await page.getByRole("tab", { name: "Tổng kết" }).click();
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "Xem yêu cầu và kết luận" }).click();
-  await page.getByLabel("Kết quả sinh").selectOption("valid");
+  await pickSelect(page, page.getByLabel("Kết quả sinh"), "valid");
   await page.getByRole("button", { name: "Nộp và tiếp" }).click();
   await expect(page.locator(".task-id")).not.toHaveText("R2561");
   await page.getByText("Đăng xuất").click();

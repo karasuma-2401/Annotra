@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { Tool } from "../../shared/Tool";
 import { useLocale } from "../../shared/i18n";
+import { CustomSelect } from "../../shared/CustomSelect";
 import { type Box, colors } from "./Viewer";
 import { type Draft, type Task } from "./types";
 
@@ -87,14 +88,16 @@ export function ObjectInspector({
   ) => (
     <label className="field">
       <span>{title}</span>
-      <select value={value} onChange={(e) => on(e.target.value)}>
-        <option value="">{t("selectPlaceholder")}</option>
-        {opts.map((v, i) => (
-          <option value={v} key={v}>
-            {names[i]}
-          </option>
-        ))}
-      </select>
+      <CustomSelect
+        ariaLabel={title}
+        value={value}
+        onChange={on}
+        placeholder={t("selectPlaceholder")}
+        options={[
+          { value: "", label: t("selectPlaceholder") },
+          ...opts.map((v, i) => ({ value: v, label: names[i] })),
+        ]}
+      />
     </label>
   );
 

@@ -8,6 +8,7 @@ import {
   MessageSquare,
 } from "lucide-react";
 import { useLocale } from "../../shared/i18n";
+import { CustomSelect } from "../../shared/CustomSelect";
 import { colors } from "../editor/Viewer";
 import { type GalleryCard, type ProjectSummary } from "./types";
 
@@ -186,38 +187,38 @@ export function DatasetGallery({
     <div className="gal-wrap">
       <div className="gal-filter-bar">
         <Tag size={13} aria-hidden="true" />
-        <select
-          aria-label={lang === "en" ? "Filter by class" : "Lọc theo lớp nhãn"}
+        <CustomSelect
+          ariaLabel={lang === "en" ? "Filter by class" : "Lọc theo lớp nhãn"}
           value={classFilter}
-          onChange={(e) => onClassFilterChange(e.target.value)}
-        >
-          <option value="">
-            {lang === "en" ? "All classes" : "Tất cả lớp nhãn"}
-          </option>
-          <option value="__empty__">
-            {lang === "en" ? "Unlabeled / Empty (0)" : "Ảnh chưa có nhãn (0)"}
-          </option>
-          {(project.schema?.classes || []).map((c) => (
-            <option key={c.name} value={c.name}>
-              {c.name}
-            </option>
-          ))}
-        </select>
+          onChange={onClassFilterChange}
+          options={[
+            {
+              value: "",
+              label: lang === "en" ? "All classes" : "Tất cả lớp",
+            },
+            {
+              value: "__empty__",
+              label: lang === "en" ? "Unlabeled (0)" : "Chưa có nhãn (0)",
+            },
+            ...(project.schema?.classes || []).map((c) => ({
+              value: c.name,
+              label: c.name,
+            })),
+          ]}
+        />
         {allTags.length > 0 && (
-          <select
-            aria-label={lang === "en" ? "Filter by tag" : "Lọc theo thẻ mẫu"}
+          <CustomSelect
+            ariaLabel={lang === "en" ? "Filter by tag" : "Lọc theo thẻ"}
             value={tagFilter}
-            onChange={(e) => setTagFilter(e.target.value)}
-          >
-            <option value="">
-              {lang === "en" ? "All tags" : "Tất cả thẻ (Tags)"}
-            </option>
-            {allTags.map((tg) => (
-              <option key={tg} value={tg}>
-                #{tg}
-              </option>
-            ))}
-          </select>
+            onChange={setTagFilter}
+            options={[
+              {
+                value: "",
+                label: lang === "en" ? "All tags" : "Tất cả thẻ",
+              },
+              ...allTags.map((tg) => ({ value: tg, label: `#${tg}` })),
+            ]}
+          />
         )}
         <span className="gal-count">
           {filtered.length}/{cards.length}{" "}

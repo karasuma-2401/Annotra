@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { request, uploadProjectFiles } from "../../shared/session";
 import { useLocale } from "../../shared/i18n";
+import { CustomSelect } from "../../shared/CustomSelect";
 import {
   type AttributeDef,
   type ClassDef,
@@ -140,18 +141,16 @@ export function ProjectSwitcher({
   return (
     <div className={"proj-switcher" + (compact ? " is-compact" : "")}>
       <Layers size={13} className="proj-switcher-icon" aria-hidden="true" />
-      <select
-        aria-label={lang === "en" ? "Active project" : "Dự án hiện tại"}
+      <CustomSelect
+        ariaLabel={lang === "en" ? "Active project" : "Dự án hiện tại"}
         className="proj-switcher-select"
         value={activeId}
-        onChange={(e) => onChange(e.target.value)}
-      >
-        {projects.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.name} ({p.completed_count}/{p.sample_count})
-          </option>
-        ))}
-      </select>
+        onChange={onChange}
+        options={projects.map((p) => ({
+          value: p.id,
+          label: `${p.name} (${p.completed_count}/${p.sample_count})`,
+        }))}
+      />
     </div>
   );
 }
@@ -1020,26 +1019,27 @@ export function CreateProjectModal({
                             )
                           }
                         />
-                        <select
+                        <CustomSelect
+                          ariaLabel="Kiểu thuộc tính"
                           value={attr.type}
-                          onChange={(e) =>
+                          onChange={(v) =>
                             setObjAttrs((prev) =>
                               prev.map((a, i) =>
                                 i === idx
                                   ? {
                                       ...a,
-                                      type: e.target
-                                        .value as AttributeDef["type"],
+                                      type: v as AttributeDef["type"],
                                     }
                                   : a,
                               ),
                             )
                           }
-                        >
-                          <option value="select">Select</option>
-                          <option value="boolean">Boolean</option>
-                          <option value="text">Text</option>
-                        </select>
+                          options={[
+                            { value: "select", label: "Select" },
+                            { value: "boolean", label: "Boolean" },
+                            { value: "text", label: "Text" },
+                          ]}
+                        />
                         {attr.type === "select" && (
                           <input
                             value={attr.options.join(", ")}
@@ -1120,25 +1120,27 @@ export function CreateProjectModal({
                         )
                       }
                     />
-                    <select
+                    <CustomSelect
+                      ariaLabel="Kiểu thuộc tính mẫu"
                       value={attr.type}
-                      onChange={(e) =>
+                      onChange={(v) =>
                         setSampleAttrs((prev) =>
                           prev.map((a, i) =>
                             i === idx
                               ? {
                                   ...a,
-                                  type: e.target.value as AttributeDef["type"],
+                                  type: v as AttributeDef["type"],
                                 }
                               : a,
                           ),
                         )
                       }
-                    >
-                      <option value="select">Select</option>
-                      <option value="boolean">Boolean</option>
-                      <option value="text">Text</option>
-                    </select>
+                      options={[
+                        { value: "select", label: "Select" },
+                        { value: "boolean", label: "Boolean" },
+                        { value: "text", label: "Text" },
+                      ]}
+                    />
                     {attr.type === "select" && (
                       <input
                         value={attr.options.join(", ")}
@@ -1767,27 +1769,27 @@ export function ProjectSettingsModal({
                               )
                             }
                           />
-                          <select
-                            aria-label="Kiểu thuộc tính đối tượng"
+                          <CustomSelect
+                            ariaLabel="Kiểu thuộc tính đối tượng"
                             value={attr.type}
-                            onChange={(e) =>
+                            onChange={(v) =>
                               setObjAttrs((prev) =>
                                 prev.map((a, i) =>
                                   i === idx
                                     ? {
                                         ...a,
-                                        type: e.target
-                                          .value as AttributeDef["type"],
+                                        type: v as AttributeDef["type"],
                                       }
                                     : a,
                                 ),
                               )
                             }
-                          >
-                            <option value="select">Select</option>
-                            <option value="boolean">Boolean</option>
-                            <option value="text">Text</option>
-                          </select>
+                            options={[
+                              { value: "select", label: "Select" },
+                              { value: "boolean", label: "Boolean" },
+                              { value: "text", label: "Text" },
+                            ]}
+                          />
                           {attr.type === "select" && (
                             <input
                               aria-label="Giá trị thuộc tính đối tượng"
@@ -1869,27 +1871,27 @@ export function ProjectSettingsModal({
                           )
                         }
                       />
-                      <select
-                        aria-label="Kiểu thuộc tính cấp mẫu"
+                      <CustomSelect
+                        ariaLabel="Kiểu thuộc tính cấp mẫu"
                         value={attr.type}
-                        onChange={(e) =>
+                        onChange={(v) =>
                           setSampleAttrs((prev) =>
                             prev.map((a, i) =>
                               i === idx
                                 ? {
                                     ...a,
-                                    type: e.target
-                                      .value as AttributeDef["type"],
+                                    type: v as AttributeDef["type"],
                                   }
                                 : a,
                             ),
                           )
                         }
-                      >
-                        <option value="select">Select</option>
-                        <option value="boolean">Boolean</option>
-                        <option value="text">Text</option>
-                      </select>
+                        options={[
+                          { value: "select", label: "Select" },
+                          { value: "boolean", label: "Boolean" },
+                          { value: "text", label: "Text" },
+                        ]}
+                      />
                       {attr.type === "select" && (
                         <input
                           aria-label="Giá trị thuộc tính cấp mẫu"

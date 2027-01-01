@@ -1,5 +1,5 @@
 const { test, expect } = require("@playwright/test");
-const { login, logoutUser, setup } = require("./team-fixture.cjs");
+const { login, logoutUser, pickSelect, setup } = require("./team-fixture.cjs");
 const zlib = require("node:zlib");
 
 function crc32(buf) {
@@ -107,7 +107,7 @@ test("Phase 3: Pair Slider/Flicker, Polygon drawing, AI predictions import, and 
 
   // Assign roof_01 to minh (1-step)
   await page.getByLabel("Chọn tất cả").check();
-  await page.getByLabel("Người 1", { exact: true }).selectOption("minh");
+  await pickSelect(page, page.getByLabel("Người 1", { exact: true }), "minh");
   await page.getByText("Giao việc", { exact: true }).click();
   await expect(page.getByRole("status").first()).toContainText(
     "Đã giao 1 mẫu cho minh",
@@ -116,7 +116,7 @@ test("Phase 3: Pair Slider/Flicker, Polygon drawing, AI predictions import, and 
   // 3. Log in as minh, switch to Roof Poly QA, inspect AI confidence slider, accept AI box, draw 4-pt Polygon, submit
   await logoutUser(page);
   await login(page, "minh");
-  await page.locator(".proj-switcher-select").selectOption(created.id);
+  await pickSelect(page, page.locator(".proj-switcher-select"), created.id);
   await expect(page.locator(".task-id")).toHaveText("roof_01");
   await expect(page.locator(".insp-conf-filter")).toBeVisible();
   await expect(page.locator(".object-conf-tag")).toContainText("91%");
@@ -149,7 +149,7 @@ test("Phase 3: Pair Slider/Flicker, Polygon drawing, AI predictions import, and 
   await page.getByText("Đăng xuất", { exact: true }).click();
   await page.locator(".gateway input").first().waitFor();
   await login(page, "admin");
-  await page.locator(".proj-switcher-select").selectOption(created.id);
+  await pickSelect(page, page.locator(".proj-switcher-select"), created.id);
   await page.getByRole("button", { name: "Xuất và AI" }).click();
   await expect(page.locator(".export-card")).toHaveCount(4);
   await page.screenshot({ path: "private/phase3-export-center.png" });

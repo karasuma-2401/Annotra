@@ -77,11 +77,11 @@ export function ProjectCardsView({
     <section className="pro-hub" aria-label="Danh sách dự án">
       <div className="pro-hub-head">
         <div>
-          <h1>{lang === "en" ? "Projects" : "Không gian dự án"}</h1>
+          <h1>{lang === "en" ? "Projects" : "Dự án"}</h1>
           <small>
             {lang === "en"
-              ? `${activeProjects.length} active project(s)`
-              : `${activeProjects.length} dự án đang hoạt động`}
+              ? `${activeProjects.length} projects`
+              : `${activeProjects.length} dự án`}
           </small>
         </div>
         <button
@@ -207,11 +207,7 @@ export function ProjectCardsView({
           <strong>
             {lang === "en" ? "Create new project" : "Tạo dự án mới"}
           </strong>
-          <small>
-            {lang === "en"
-              ? "BBox · Polygon · OBB · Keypoint · Classification · Pair"
-              : "BBox · Polygon · OBB · Keypoint · Phân loại · Cặp ảnh"}
-          </small>
+          <small>BBox · Polygon · OBB · Keypoint · Pair</small>
         </button>
       </div>
     </section>
@@ -250,13 +246,11 @@ export function TrashView({
     <section className="pro-hub" aria-label="Thùng rác">
       <div className="pro-hub-head">
         <div>
-          <h1>
-            {lang === "en" ? "Trash & Recovery" : "Thùng rác và Khôi phục"}
-          </h1>
+          <h1>{lang === "en" ? "Trash" : "Thùng rác"}</h1>
           <small>
             {lang === "en"
-              ? "Restore soft-deleted projects or samples, or permanently purge them to free storage."
-              : "Khôi phục nhanh dự án hoặc mẫu ảnh đã xóa mềm, hoặc xóa vĩnh viễn để giải phóng dung lượng lưu trữ."}
+              ? "Restore or permanently delete."
+              : "Khôi phục hoặc xóa vĩnh viễn."}
           </small>
         </div>
       </div>

@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { request } from "../../shared/session";
 import { useLocale } from "../../shared/i18n";
+import { CustomSelect } from "../../shared/CustomSelect";
 import { type ProjectSummary } from "./types";
 
 type ExportFmt = "yolo" | "coco" | "voc" | "csv";
@@ -496,21 +497,16 @@ export function ExportImportModal({
 
               {sampleIds.length > 0 && webhookUrl.trim() && (
                 <div className="ai-webhook-row">
-                  <select
-                    aria-label={
+                  <CustomSelect
+                    ariaLabel={
                       lang === "en"
                         ? "Sample for webhook"
                         : "Mẫu chạy thử Webhook"
                     }
                     value={testSample}
-                    onChange={(e) => setTestSample(e.target.value)}
-                  >
-                    {sampleIds.map((id) => (
-                      <option key={id} value={id}>
-                        {id}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setTestSample}
+                    options={sampleIds.map((id) => ({ value: id, label: id }))}
+                  />
                   <button
                     type="button"
                     className="proj-btn is-primary is-sm"

@@ -18,6 +18,7 @@ import {
 import { useLocale } from "../../shared/i18n";
 import { request } from "../../shared/session";
 import { useProUi } from "../../shared/ProUi";
+import { CustomSelect } from "../../shared/CustomSelect";
 import { type ProjectSummary } from "../projects/types";
 
 type HealthData = {
@@ -369,14 +370,9 @@ export function DataEngineView({
         <div>
           <h1>
             <Activity size={18} aria-hidden="true" />{" "}
-            {lang === "en" ? "Data Engine & ML Pro" : "Dữ liệu và ML Pro"}
+            {lang === "en" ? "Data & ML" : "Dữ liệu và ML"}
           </h1>
-          <small>
-            {project.name} ·{" "}
-            {lang === "en"
-              ? "Dataset Health, anti-leakage Splits, manifest Snapshots, Annotation Import, Error Analysis & API Tokens"
-              : "Sức khỏe dữ liệu, Chia tập chống rò rỉ, Snapshot bất biến, Nhập nhãn, Phân tích lỗi Model và API Tokens"}
-          </small>
+          <small>{project.name}</small>
         </div>
       </div>
 
@@ -387,10 +383,10 @@ export function DataEngineView({
       >
         {(
           [
-            ["health", <Activity size={13} />, "Sức khỏe dữ liệu"],
-            ["snapshots", <Camera size={13} />, "Snapshots và Chia tập"],
-            ["import_ai", <Sparkles size={13} />, "Nhập nhãn và AI"],
-            ["errors", <Target size={13} />, "Phân tích lỗi (FP/FN)"],
+            ["health", <Activity size={13} />, "Chất lượng"],
+            ["snapshots", <Camera size={13} />, "Snapshots"],
+            ["import_ai", <Sparkles size={13} />, "Nhập và AI"],
+            ["errors", <Target size={13} />, "Lỗi Model"],
             ["tokens", <KeyRound size={13} />, "API Tokens"],
           ] as const
         ).map(([id, icon, label]) => (
@@ -630,10 +626,9 @@ export function DataEngineView({
               className="de-card"
               onSubmit={(e) => void handleCreateSnapshot(e)}
             >
-              <h3>Tạo Snapshot bất biến (Manifest-only)</h3>
+              <h3>Tạo Snapshot</h3>
               <p className="de-note">
-                Đóng băng danh sách mẫu, hash ảnh, tọa độ nhãn và cấu hình chia
-                tập. Không nhân bản file ảnh nên không tốn ổ cứng.
+                Lưu manifest mẫu, nhãn và tỷ lệ chia tập (không nhân bản ảnh).
               </p>
               <label className="de-field">
                 <span>Tên phiên bản Snapshot *</span>
@@ -687,19 +682,19 @@ export function DataEngineView({
               </div>
 
               <label className="de-field">
-                <span>Chống rò rỉ dữ liệu (Group-aware Split)</span>
-                <select
+                <span>Nhóm chia tập</span>
+                <CustomSelect
+                  ariaLabel="Nhóm chia tập"
                   value={groupBy}
-                  onChange={(e) =>
-                    setGroupBy(e.target.value as "none" | "prefix" | "folder")
+                  onChange={(v) =>
+                    setGroupBy(v as "none" | "prefix" | "folder")
                   }
-                >
-                  <option value="prefix">
-                    Gom nhóm theo tiền tố tên ảnh (vd: video1_001, video1_002)
-                  </option>
-                  <option value="folder">Gom nhóm theo thư mục</option>
-                  <option value="none">Chia ngẫu nhiên độc lập</option>
-                </select>
+                  options={[
+                    { value: "prefix", label: "Theo tiền tố tên ảnh" },
+                    { value: "folder", label: "Theo thư mục" },
+                    { value: "none", label: "Ngẫu nhiên" },
+                  ]}
+                />
               </label>
 
               <div className="de-btn-row">
@@ -713,18 +708,17 @@ export function DataEngineView({
                   ) : (
                     <Camera size={13} />
                   )}
-                  <span>Đóng băng Snapshot</span>
+                  <span>Tạo Snapshot</span>
                 </button>
-                <select
-                  aria-label="Định dạng tải trực tiếp Split"
+                <CustomSelect
+                  ariaLabel="Định dạng tải trực tiếp Split"
                   value={splitFmt}
-                  onChange={(e) =>
-                    setSplitFmt(e.target.value as "yolo" | "coco")
-                  }
-                >
-                  <option value="yolo">YOLO Split (.zip)</option>
-                  <option value="coco">COCO Split (.zip)</option>
-                </select>
+                  onChange={(v) => setSplitFmt(v as "yolo" | "coco")}
+                  options={[
+                    { value: "yolo", label: "YOLO (.zip)" },
+                    { value: "coco", label: "COCO (.zip)" },
+                  ]}
+                />
                 <a
                   className="proj-btn is-sm"
                   href={`/api/projects/${encodeURIComponent(project.id)}/export-split?format=${splitFmt}&train=${(trainRatio / 100).toFixed(2)}&val=${(valRatio / 100).toFixed(2)}&test=${(testRatio / 100).toFixed(2)}&group_by=${groupBy}`}
@@ -807,13 +801,10 @@ export function DataEngineView({
           <div className="de-grid-2">
             <div className="de-card">
               <h3>
-                <Upload size={14} aria-hidden="true" /> Nhập nhãn có sẵn (COCO
-                JSON / YOLO ZIP)
+                <Upload size={14} aria-hidden="true" /> Nhập nhãn
               </h3>
               <p className="de-note">
-                Nạp nhãn từ Roboflow / CVAT / LabelImg khớp theo tên tệp ảnh.
-                Nhãn sẽ được tạo thành bản nháp để duyệt hoặc sửa ngay trong
-                Editor.
+                Hỗ trợ COCO (.json) và YOLO (.zip), khớp theo tên ảnh.
               </p>
               <label className="de-file-btn">
                 <Upload size={14} />
@@ -840,12 +831,10 @@ export function DataEngineView({
 
             <div className="de-card">
               <h3>
-                <Sparkles size={14} aria-hidden="true" /> Batch Pre-labeling (AI
-                gán nhãn hàng loạt)
+                <Sparkles size={14} aria-hidden="true" /> Gán nhãn tự động
               </h3>
               <p className="de-note">
-                Gửi tối đa 50 mẫu chưa gán nhãn tới ML Webhook URL của dự án
-                (YOLO / RT-DETR) để tạo gợi ý kèm độ tin cậy Confidence.
+                Chạy ML Webhook cho tối đa 50 mẫu chưa gán.
               </p>
               <button
                 type="button"
@@ -875,11 +864,9 @@ export function DataEngineView({
       {tab === "errors" && (
         <div className="de-panel">
           <div className="de-card">
-            <h3>Phân tích lỗi dự đoán Model (FiftyOne-style TP / FP / FN)</h3>
+            <h3>Phân tích lỗi (TP / FP / FN)</h3>
             <p className="de-note">
-              Dán JSON dự đoán của model (hoặc để trống để so sánh trực tiếp với
-              gợi ý AI đã nạp trên từng mẫu) nhằm tìm nhanh ảnh model sai nhiều
-              nhất hoặc nhãn GT bị gán nhầm.
+              Dán JSON dự đoán hoặc để trống để đối chiếu với gợi ý AI hiện có.
             </p>
             <div className="de-split-row">
               <label className="de-field">
@@ -996,10 +983,9 @@ export function DataEngineView({
               className="de-card"
               onSubmit={(e) => void handleCreateToken(e)}
             >
-              <h3>Tạo Personal API Token (CI / Script Train)</h3>
+              <h3>Tạo API Token</h3>
               <p className="de-note">
-                Token được băm SHA-256 trong DB và chỉ hiển thị nguyên bản đúng
-                1 lần duy nhất lúc tạo (giống GitHub PAT).
+                Token chỉ hiển thị 1 lần duy nhất sau khi tạo.
               </p>
               <label className="de-field">
                 <span>Tên token *</span>
@@ -1012,20 +998,26 @@ export function DataEngineView({
                 />
               </label>
               <label className="de-field">
-                <span>Phạm vi quyền (Scope)</span>
-                <select
+                <span>Phạm vi quyền</span>
+                <CustomSelect
+                  ariaLabel="Phạm vi quyền"
                   value={tokScope}
-                  onChange={(e) =>
-                    setTokScope(e.target.value as "read_only" | "read_write")
+                  onChange={(v) =>
+                    setTokScope(v as "read_only" | "read_write")
                   }
-                >
-                  <option value="read_only">
-                    read_only — Chỉ đọc và tải dataset / snapshot (Khuyên dùng)
-                  </option>
-                  <option value="read_write">
-                    read_write — Đọc và đẩy ảnh / gợi ý qua API
-                  </option>
-                </select>
+                  options={[
+                    {
+                      value: "read_only",
+                      label: "read_only",
+                      hint: "Chỉ đọc và tải dữ liệu",
+                    },
+                    {
+                      value: "read_write",
+                      label: "read_write",
+                      hint: "Đọc và ghi qua API",
+                    },
+                  ]}
+                />
               </label>
               <button
                 type="submit"

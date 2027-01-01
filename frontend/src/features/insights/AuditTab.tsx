@@ -4,6 +4,7 @@ import {
   formatUnixSeconds,
 } from "./report";
 import { X, History, Search, ArrowUpDown } from "lucide-react";
+import { CustomSelect } from "../../shared/CustomSelect";
 import type { useAudit } from "./useAudit";
 
 export function AuditTab({
@@ -55,33 +56,30 @@ export function AuditTab({
           )}
         </div>
 
-        <select
+        <CustomSelect
           className="insights-select"
           value={auditActorFilter}
-          onChange={(e) => setAuditActorFilter(e.target.value)}
-          aria-label="Lọc theo người thực hiện"
-        >
-          <option value="all">Tất cả người thực hiện</option>
-          {auditActors.map((actor) => (
-            <option key={actor} value={actor}>
-              {actor}
-            </option>
-          ))}
-        </select>
+          onChange={setAuditActorFilter}
+          ariaLabel="Lọc theo người thực hiện"
+          options={[
+            { value: "all", label: "Tất cả người thực hiện" },
+            ...auditActors.map((actor) => ({ value: actor, label: actor })),
+          ]}
+        />
 
-        <select
+        <CustomSelect
           className="insights-select"
           value={auditActionFilter}
-          onChange={(e) => setAuditActionFilter(e.target.value)}
-          aria-label="Lọc theo hành động"
-        >
-          <option value="all">Tất cả hành động</option>
-          {auditActions.map((action) => (
-            <option key={action} value={action}>
-              {formatActionLabel(action)}
-            </option>
-          ))}
-        </select>
+          onChange={setAuditActionFilter}
+          ariaLabel="Lọc theo hành động"
+          options={[
+            { value: "all", label: "Tất cả hành động" },
+            ...auditActions.map((action) => ({
+              value: action,
+              label: formatActionLabel(action),
+            })),
+          ]}
+        />
 
         <div className="insights-toolbar-right">
           <button

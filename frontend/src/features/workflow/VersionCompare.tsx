@@ -1,4 +1,5 @@
 import { type WorkflowEvent } from "./actions";
+import { CustomSelect } from "../../shared/CustomSelect";
 
 import {
   useMemo,
@@ -686,20 +687,19 @@ export function VersionCompare({
               <span className="cmp-swatch is-a" aria-hidden="true" />
               <span>Bản A</span>
             </label>
-            <select
+            <CustomSelect
               id={selectAId}
+              ariaLabel="Bản A"
               value={revAKey}
-              onChange={(e) => {
-                setRevAKey(e.target.value);
+              onChange={(v) => {
+                setRevAKey(v);
                 setRetryNonceA(0);
               }}
-            >
-              {revisions.map((r) => (
-                <option key={r.key} value={r.key}>
-                  {formatRevisionOption(r)}
-                </option>
-              ))}
-            </select>
+              options={revisions.map((r) => ({
+                value: r.key,
+                label: formatRevisionOption(r),
+              }))}
+            />
             {slotA.status === "loading" && (
               <Loader2
                 size={13}
@@ -725,24 +725,25 @@ export function VersionCompare({
               <span className="cmp-swatch is-b" aria-hidden="true" />
               <span>Bản B</span>
             </label>
-            <select
+            <CustomSelect
               id={selectBId}
+              ariaLabel="Bản B"
               value={revBKey}
               disabled={revisions.length < 2}
-              onChange={(e) => {
-                setRevBKey(e.target.value);
+              placeholder="Cần thêm 1 phiên bản…"
+              onChange={(v) => {
+                setRevBKey(v);
                 setRetryNonceB(0);
               }}
-            >
-              {revisions.length < 2 && (
-                <option value="">Cần thêm 1 phiên bản…</option>
-              )}
-              {revisions.map((r) => (
-                <option key={r.key} value={r.key}>
-                  {formatRevisionOption(r)}
-                </option>
-              ))}
-            </select>
+              options={
+                revisions.length < 2
+                  ? [{ value: "", label: "Cần thêm 1 phiên bản…" }]
+                  : revisions.map((r) => ({
+                      value: r.key,
+                      label: formatRevisionOption(r),
+                    }))
+              }
+            />
             {slotB.status === "loading" && (
               <Loader2
                 size={13}

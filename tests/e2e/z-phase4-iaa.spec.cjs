@@ -1,5 +1,5 @@
 const { test, expect } = require("@playwright/test");
-const { login, setup } = require("./team-fixture.cjs");
+const { login, pickSelect, setup } = require("./team-fixture.cjs");
 const zlib = require("node:zlib");
 
 function crc32(buf) {
@@ -141,7 +141,7 @@ test("Phase 4: Bilingual Gate toggle and Double-Blind Consensus IAA metrics in I
 
   // 5. Admin refreshes project switcher, opens Reports -> Independent Comparisons -> verifies IAA strip & table
   await page.reload();
-  await page.locator(".proj-switcher-select").selectOption(created.id);
+  await pickSelect(page, page.locator(".proj-switcher-select"), created.id);
   await page.locator(".insights-trigger").click();
   await page.locator("#insights-admin-panel").waitFor();
   await page.getByRole("tab", { name: /Đối chiếu/ }).click();

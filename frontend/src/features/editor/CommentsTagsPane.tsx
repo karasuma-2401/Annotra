@@ -222,9 +222,7 @@ export function CommentsTagsPane({
               lang === "en" ? "Write a comment" : "Nhập nội dung ghi chú"
             }
             placeholder={
-              pendingPin
-                ? "Nhập ghi chú cho vị trí vừa ghim…"
-                : "Viết bình luận cho mẫu này (hoặc bấm Ghim ảnh để chọn tọa độ)…"
+              pendingPin ? "Ghi chú cho vị trí ghim…" : "Viết ghi chú…"
             }
             value={commentBody}
             onChange={(e) => setCommentBody(e.target.value)}
@@ -241,9 +239,7 @@ export function CommentsTagsPane({
 
         {comments.length === 0 ? (
           <p className="ct-empty">
-            {lang === "en"
-              ? "No comments yet. Press M or click Pin to place a marker on the image."
-              : "Chưa có ghi chú nào. Bấm phím M hoặc nút Ghim ảnh để đánh dấu trực tiếp trên ảnh."}
+            {lang === "en" ? "No comments yet." : "Chưa có ghi chú."}
           </p>
         ) : (
           <ul className="ct-comment-list">
