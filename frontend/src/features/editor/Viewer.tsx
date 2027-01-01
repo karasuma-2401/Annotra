@@ -107,6 +107,7 @@ type Props = {
   samPreview?: [number, number][] | null;
   onSamClick?: (xNorm: number, yNorm: number) => void;
   show: boolean;
+  className?: string;
   style?: React.CSSProperties;
   focus: boolean;
   expand: () => void;
@@ -501,11 +502,11 @@ export function Viewer(p: Props) {
   if (selectedBox) {
     const [bx1, by1, bx2, by2] = selectedBox.xy;
     const cx = (bx1 + bx2) / 2;
-    const pctX = clip(((cx - viewX) / viewW) * 100, 14, 86);
+    const pctX = clip(((cx - viewX) / viewW) * 100, 12, 88);
     const pctY = clip(((by1 - viewY) / viewH) * 100, 6, 86);
     const placeBelow = pctY < 14 && by2 < viewY + viewH * 0.85;
     quickBarStyle = {
-      left: `${pctX}%`,
+      left: `clamp(124px, ${pctX}%, calc(100% - 124px))`,
       top: placeBelow
         ? `${clip(((by2 - viewY) / viewH) * 100, 12, 92)}%`
         : `${pctY}%`,
@@ -527,7 +528,7 @@ export function Viewer(p: Props) {
 
   return (
     <section
-      className="viewer"
+      className={"viewer" + (p.className ? " " + p.className : "")}
       data-side={p.name}
       data-focused={p.focus ? "true" : undefined}
       style={p.style}

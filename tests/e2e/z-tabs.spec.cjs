@@ -7,7 +7,9 @@ test("admin keyboard navigation and revision-scoped merge drafts", async ({
   test.setTimeout(55000);
   await page.setViewportSize({ width: 1280, height: 720 });
   await login(page, "admin");
+  await page.locator(".admin-user-btn").click();
   await page.getByLabel("Giao diện tối", { exact: true }).click();
+  await page.keyboard.press("Escape");
   await page.locator(".insights-trigger").click();
   const search = page.getByLabel("Tìm kiếm mẫu dữ liệu");
   await search.fill("R2561");

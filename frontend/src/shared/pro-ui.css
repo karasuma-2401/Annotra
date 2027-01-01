@@ -5,9 +5,9 @@
   position: fixed;
   right: 18px;
   bottom: 18px;
-  z-index: 120;
+  z-index: 1500;
   display: flex;
-  flex-direction: column;
+  flex-direction: column-reverse;
   gap: 8px;
   max-width: min(380px, calc(100vw - 32px));
   pointer-events: none;

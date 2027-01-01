@@ -70,7 +70,7 @@ export function ProUiProvider({ children }: { children: React.ReactNode }) {
 
   const toast = useCallback((message: string, tone: ToastTone = "ok") => {
     const id = nextId.current++;
-    setToasts((prev) => [...prev.slice(-3), { id, tone, message }]);
+    setToasts((prev) => [{ id, tone, message }, ...prev.slice(0, 2)]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((item) => item.id !== id));
     }, 3600);

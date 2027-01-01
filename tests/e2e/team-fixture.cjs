@@ -38,6 +38,14 @@ async function activateByLink(page, link, expectedName) {
   await page.locator("form .rt-Button").click();
   await page.locator("header").waitFor({ timeout: 6000 });
 }
+async function logoutUser(page) {
+  const adminMenu = page.locator(".admin-user-btn");
+  if (await adminMenu.isVisible().catch(() => false)) {
+    await adminMenu.click();
+  }
+  await page.getByText("Đăng xuất", { exact: true }).click();
+  await page.locator(".gateway input").first().waitFor();
+}
 async function setup(page, asUser = "alice") {
   if (seeded) {
     await login(page, asUser);
@@ -121,8 +129,7 @@ async function setup(page, asUser = "alice") {
   }
   seeded = true;
   if (asUser === "admin") return;
-  await page.getByText("Đăng xuất").click();
-  await page.locator(".gateway input").first().waitFor();
+  await logoutUser(page);
   await login(page, asUser);
 }
-module.exports = { login, activateByLink, setup };
+module.exports = { login, logoutUser, activateByLink, setup };

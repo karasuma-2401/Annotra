@@ -2302,13 +2302,18 @@ export function Editor(p: Props) {
                     )}
                     <Viewer
                       name={side}
-                      style={
+                      className={
                         splitPair
                           ? sIdx === 0
-                            ? {
-                                flex: `0 0 calc(${layoutSizes.pairSplit}% - 5px)`,
-                              }
-                            : { flex: "1 1 0" }
+                            ? "is-pair-lead"
+                            : "is-pair-trail"
+                          : undefined
+                      }
+                      style={
+                        splitPair && sIdx === 0
+                          ? ({
+                              "--pair-split": `${layoutSizes.pairSplit}%`,
+                            } as React.CSSProperties)
                           : undefined
                       }
                       url={urls[side]}
@@ -2676,7 +2681,11 @@ export function Editor(p: Props) {
           />
           <aside
             className="inspector"
-            style={{ flexBasis: `${layoutSizes.inspector}px` }}
+            style={
+              {
+                "--inspector-w": `${layoutSizes.inspector}px`,
+              } as React.CSSProperties
+            }
           >
             <div
               className="insp-tabs"
@@ -2739,6 +2748,15 @@ export function Editor(p: Props) {
                     {openCommentsCount || sampleTags.length}
                   </span>
                 )}
+              </button>
+              <button
+                type="button"
+                className="insp-mobile-close"
+                aria-label={tr("hideInspector")}
+                title={tr("hideInspector")}
+                onClick={p.inspector}
+              >
+                <X size={14} aria-hidden="true" />
               </button>
             </div>
 

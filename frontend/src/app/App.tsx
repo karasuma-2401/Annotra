@@ -64,8 +64,29 @@ export function App() {
   const [project, change] = useState("");
   const [error, fail] = useState("");
   const [loading, setLoading] = useState(true);
-  const [panels, setPanels] = useState(() => readPanelPrefs(actor));
+  const [panels, setPanels] = useState(() => {
+    const saved = readPanelPrefs(actor);
+    if (typeof window !== "undefined" && window.innerWidth <= 900) {
+      return { left: false, right: false };
+    }
+    return saved;
+  });
   const { left, right } = panels;
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(max-width: 900px)");
+    const syncNarrow = (narrow: boolean) => {
+      if (narrow) {
+        setPanels({ left: false, right: false });
+      } else {
+        setPanels(readPanelPrefs(actor));
+      }
+    };
+    const onChange = (e: MediaQueryListEvent) => syncNarrow(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, [actor]);
   const [dashOpen, setDashOpen] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [query, search] = useState("");
@@ -324,7 +345,11 @@ export function App() {
           <>
             <aside
               className="queue"
-              style={{ flexBasis: `${layoutSizes.queue}px` }}
+              style={
+                {
+                  "--queue-w": `${layoutSizes.queue}px`,
+                } as React.CSSProperties
+              }
             >
               <div className="panel-head">
                 <h3>{t("queue")}</h3>

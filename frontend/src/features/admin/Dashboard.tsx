@@ -51,7 +51,6 @@ import {
   RefreshCw,
   LogOut,
   AlertCircle,
-  CheckCircle2,
   Users,
   UserPlus,
   FolderPlus,
@@ -61,7 +60,6 @@ import {
   Eye,
   Pencil,
   ArrowLeft,
-  Command as CommandIcon,
   Settings,
   Upload,
   Download,
@@ -71,6 +69,7 @@ import {
   BookOpen,
   Activity,
   ChevronRight,
+  ChevronDown,
   Check,
   Copy,
   Link2,
@@ -170,6 +169,8 @@ export function Dashboard() {
   const [galleryClassFilter, setGalleryClassFilter] = useState("");
   const [trashedSamples, setTrashedSamples] = useState<TrashedSample[]>([]);
   const [cmdOpen, setCmdOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const userMenuRef = useRef<HTMLDivElement | null>(null);
   const [adminEditorKey, setAdminEditorKey] = useState("");
   const [adminEditMode, setAdminEditMode] = useState(false);
   const [adminInspector, setAdminInspector] = useState(true);
@@ -194,7 +195,6 @@ export function Dashboard() {
   const [invites, setInvites] = useState<InvitePayload[]>([]);
   const [copiedKey, setCopiedKey] = useState("");
   const [error, E] = useState("");
-  const [notice, N] = useState("");
   const [busy, W] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [filter, F] = useState("all");
@@ -269,7 +269,6 @@ export function Dashboard() {
   };
 
   function notify(message: string) {
-    N(message);
     toast(message, "ok");
   }
 
@@ -348,6 +347,27 @@ export function Dashboard() {
   }, [navSection, activeProjectId]);
 
   useEffect(() => {
+    if (!userMenuOpen) return;
+    function onDocClick(e: MouseEvent) {
+      if (
+        userMenuRef.current &&
+        !userMenuRef.current.contains(e.target as Node)
+      ) {
+        setUserMenuOpen(false);
+      }
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setUserMenuOpen(false);
+    }
+    document.addEventListener("mousedown", onDocClick);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [userMenuOpen]);
+
+  useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -370,7 +390,6 @@ export function Dashboard() {
   async function run(action: () => Promise<void>) {
     W(true);
     E("");
-    N("");
     try {
       await action();
       await refresh();
@@ -436,7 +455,7 @@ export function Dashboard() {
           inviteBoxRef.current.open = true;
         }
         form?.reset();
-        N(
+        notify(
           issued.length === 1
             ? `Đã tạo link mời cho ${issued[0].name}.`
             : `Đã tạo ${issued.length} link mời.`,
@@ -772,7 +791,7 @@ export function Dashboard() {
         );
         throw err;
       }
-      N(
+      notify(
         `Đã chuyển giao mẫu ${targetRow.id} từ ${current} sang ${replacement}.`,
       );
       S({});
@@ -786,28 +805,28 @@ export function Dashboard() {
     <div className="admin-shell">
       <div className="desk admin-top">
         <header className="desk-header">
-          <Brand />
-          <span className="rp-divider" aria-hidden="true" />
-          <small className="desk-context">
-            {lang === "en" ? "Admin" : "Quản trị"}
-          </small>
-          <ProjectSwitcher
-            projects={projects}
-            activeId={activeProjectId}
-            onChange={handleSwitchProject}
-          />
+          <div className="desk-header-left">
+            <Brand />
+            <span className="rp-divider" aria-hidden="true" />
+            <ProjectSwitcher
+              projects={projects}
+              activeId={activeProjectId}
+              onChange={handleSwitchProject}
+            />
+            <button
+              type="button"
+              className="desk-btn desk-new-proj-btn is-accent-cta"
+              title={lang === "en" ? "Create new project" : "Tạo dự án mới"}
+              onClick={() => setCreateProjOpen(true)}
+            >
+              <FolderPlus size={14} aria-hidden="true" />
+              <span>{lang === "en" ? "New project" : "Dự án mới"}</span>
+            </button>
+          </div>
+
           <button
             type="button"
-            className="desk-btn"
-            title={lang === "en" ? "Create new project" : "Tạo dự án mới"}
-            onClick={() => setCreateProjOpen(true)}
-          >
-            <FolderPlus size={14} aria-hidden="true" />
-            <span>{lang === "en" ? "New project" : "Dự án mới"}</span>
-          </button>
-          <button
-            type="button"
-            className="desk-btn desk-cmd-btn"
+            className="desk-search-trigger"
             title={
               lang === "en"
                 ? "Quick search & commands (Ctrl+K)"
@@ -815,11 +834,16 @@ export function Dashboard() {
             }
             onClick={() => setCmdOpen(true)}
           >
-            <CommandIcon size={13} aria-hidden="true" />
+            <Search size={13} aria-hidden="true" />
+            <span>
+              {lang === "en"
+                ? "Search projects, samples, actions…"
+                : "Tìm nhanh dự án, mã ảnh, lệnh…"}
+            </span>
             <kbd>Ctrl+K</kbd>
           </button>
 
-          <div className="desk-summary">
+          <div className="desk-header-actions">
             {requestedCount > 0 && (
               <button
                 type="button"
@@ -829,6 +853,7 @@ export function Dashboard() {
                 }
                 title="Lọc các mẫu có yêu cầu mở khóa"
                 onClick={() => {
+                  setNavSection("workspace");
                   F(filter === "requested" ? "all" : "requested");
                   S({});
                 }}
@@ -838,35 +863,18 @@ export function Dashboard() {
                 <strong>{requestedCount}</strong>
               </button>
             )}
-            <span>
-              Hoạt động{" "}
-              <strong>
-                {activeMembers}/{members.length}
-              </strong>
-            </span>
-            <span>
-              Hoàn tất{" "}
-              <strong>
-                {finished}/{rows.length}
-              </strong>
-            </span>
-          </div>
-
-          <div className="desk-header-actions">
             <NotificationCenter
               request={request}
               account={identity.name}
               variant="admin"
               onSelectTask={(key) => {
+                setNavSection("workspace");
                 Q(key);
                 F("all");
                 S({});
                 void refresh().catch(() => {});
               }}
             />
-            <LocaleToggle />
-            <ThemeToggle />
-            <AccountTools request={request} />
             <button
               type="button"
               className="desk-btn icon-only"
@@ -881,14 +889,62 @@ export function Dashboard() {
             >
               <RefreshCw className={busy ? "rp-spin" : undefined} />
             </button>
-            <button
-              type="button"
-              className="desk-btn"
-              onClick={() => void logout()}
-            >
-              <LogOut />
-              <span>Đăng xuất</span>
-            </button>
+
+            <div className="admin-user-wrap" ref={userMenuRef}>
+              <button
+                type="button"
+                className={
+                  "desk-btn admin-user-btn" + (userMenuOpen ? " is-open" : "")
+                }
+                aria-haspopup="menu"
+                aria-expanded={userMenuOpen}
+                onClick={() => setUserMenuOpen((v) => !v)}
+              >
+                <span className="admin-avatar" aria-hidden="true">
+                  {(identity.name || "A").slice(0, 1).toUpperCase()}
+                </span>
+                <span className="admin-user-name">{identity.name}</span>
+                <ChevronDown size={13} aria-hidden="true" />
+              </button>
+
+              {userMenuOpen && (
+                <div
+                  className="admin-user-menu"
+                  role="menu"
+                  aria-label="Tài khoản và cài đặt hiển thị"
+                >
+                  <div className="admin-user-menu-head">
+                    <strong>{identity.name}</strong>
+                    <small>
+                      {lang === "en" ? "Administrator" : "Quản trị viên"}
+                    </small>
+                  </div>
+                  <div className="admin-user-menu-row">
+                    <span>{lang === "en" ? "Language" : "Ngôn ngữ"}</span>
+                    <LocaleToggle />
+                  </div>
+                  <div className="admin-user-menu-row">
+                    <span>{lang === "en" ? "Appearance" : "Giao diện"}</span>
+                    <ThemeToggle />
+                  </div>
+                  <div className="admin-user-menu-sep" />
+                  <div className="admin-user-menu-actions">
+                    <AccountTools request={request} />
+                    <button
+                      type="button"
+                      className="admin-user-logout"
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        void logout();
+                      }}
+                    >
+                      <LogOut size={14} aria-hidden="true" />
+                      <span>{lang === "en" ? "Sign out" : "Đăng xuất"}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
@@ -896,87 +952,6 @@ export function Dashboard() {
           <div className="desk-banner is-error" role="alert">
             <AlertCircle />
             <span>{error}</span>
-          </div>
-        )}
-        {notice && (
-          <div className="desk-banner is-notice" role="status">
-            <CheckCircle2 />
-            <span>{notice}</span>
-          </div>
-        )}
-      </div>
-
-      <div className={"admin-tools-strip" + (theme === "dark" ? " dark" : "")}>
-        <Insights request={request} />
-        <Pilot
-          onReload={() =>
-            run(async () => {
-              S({});
-            })
-          }
-        />
-        {activeProjectObj && (
-          <div
-            className="admin-project-actions"
-            role="group"
-            aria-label="Thao tác dự án"
-          >
-            <button
-              type="button"
-              className="desk-tool-pill"
-              title={
-                lang === "en"
-                  ? "View or edit Markdown annotation guidelines"
-                  : "Xem hoặc soạn hướng dẫn gán nhãn (Markdown)"
-              }
-              onClick={() => setGuidelinesOpen(true)}
-            >
-              <BookOpen size={13} aria-hidden="true" />
-              <span>{lang === "en" ? "Guidelines" : "Hướng dẫn"}</span>
-            </button>
-            <button
-              type="button"
-              className="desk-tool-pill"
-              title={
-                lang === "en"
-                  ? "Edit project settings, classes, workflow or delete project"
-                  : "Sửa tên, lớp nhãn, quy trình hoặc xóa dự án"
-              }
-              onClick={() => setSettingsOpen(true)}
-            >
-              <Settings size={13} aria-hidden="true" />
-              <span>
-                {lang === "en" ? "Project settings" : "Cài đặt dự án"}
-              </span>
-            </button>
-            {!activeProjectObj.is_legacy && (
-              <button
-                type="button"
-                className="desk-tool-pill"
-                title={
-                  lang === "en"
-                    ? "Upload images or ZIP to this project"
-                    : "Tải ảnh hoặc file ZIP lên dự án này"
-                }
-                onClick={() => setUploadOpen(true)}
-              >
-                <Upload size={13} aria-hidden="true" />
-                <span>{lang === "en" ? "Upload dataset" : "Tải dữ liệu"}</span>
-              </button>
-            )}
-            <button
-              type="button"
-              className="desk-tool-pill"
-              title={
-                lang === "en"
-                  ? "Export YOLO/COCO/VOC/CSV or import AI predictions"
-                  : "Xuất YOLO/COCO/VOC/CSV hoặc nạp gợi ý AI"
-              }
-              onClick={() => setExportOpen(true)}
-            >
-              <Download size={13} aria-hidden="true" />
-              <span>{lang === "en" ? "Export & AI" : "Xuất và AI"}</span>
-            </button>
           </div>
         )}
       </div>
@@ -1091,10 +1066,17 @@ export function Dashboard() {
       ) : (
         <div className="admin-body-shell">
           <nav
-            className="admin-rail"
+            className={"admin-rail" + (theme === "dark" ? " dark" : "")}
             aria-label="Điều hướng chính"
-            style={{ width: layoutSizes.rail }}
+            style={
+              {
+                "--rail-w": `${layoutSizes.rail}px`,
+              } as React.CSSProperties
+            }
           >
+            <span className="admin-rail-section">
+              {lang === "en" ? "Workspace" : "Không gian chung"}
+            </span>
             <button
               type="button"
               className={
@@ -1160,6 +1142,123 @@ export function Dashboard() {
                 </span>
               )}
             </button>
+
+            <span className="admin-rail-sep" aria-hidden="true" />
+            <span className="admin-rail-section">
+              {lang === "en" ? "Current project" : "Dự án hiện tại"}
+            </span>
+            {activeProjectObj && (
+              <button
+                type="button"
+                className="admin-rail-proj-card"
+                title={
+                  lang === "en"
+                    ? "View all projects"
+                    : "Bấm để xem tất cả dự án"
+                }
+                onClick={() => setNavSection("projects")}
+              >
+                <strong title={activeProjectObj.name}>
+                  {activeProjectObj.name}
+                </strong>
+                <div className="admin-rail-proj-meta">
+                  <span>
+                    {activeProjectObj.completed_count}/
+                    {activeProjectObj.sample_count}
+                  </span>
+                  <span>
+                    {activeProjectObj.workflow === "single"
+                      ? "1 bước"
+                      : activeProjectObj.workflow === "consensus"
+                        ? "IAA"
+                        : "2 bước"}
+                  </span>
+                </div>
+                <div className="admin-rail-proj-bar" aria-hidden="true">
+                  <div
+                    style={{
+                      width: `${activeProjectObj.sample_count ? Math.round((100 * activeProjectObj.completed_count) / activeProjectObj.sample_count) : 0}%`,
+                    }}
+                  />
+                </div>
+              </button>
+            )}
+
+            <div className="admin-rail-tool-slot">
+              <Insights request={request} />
+            </div>
+            <div className="admin-rail-tool-slot">
+              <Pilot
+                onReload={() =>
+                  run(async () => {
+                    S({});
+                  })
+                }
+              />
+            </div>
+
+            {activeProjectObj && (
+              <>
+                {!activeProjectObj.is_legacy && (
+                  <button
+                    type="button"
+                    className="admin-rail-btn is-accent"
+                    title={
+                      lang === "en"
+                        ? "Upload images, ZIP, or extract video frames"
+                        : "Tải ảnh, file ZIP hoặc tách khung hình từ video"
+                    }
+                    onClick={() => setUploadOpen(true)}
+                  >
+                    <Upload size={15} aria-hidden="true" />
+                    <span>
+                      {lang === "en" ? "Upload dataset" : "Tải dữ liệu"}
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="admin-rail-btn"
+                  title={
+                    lang === "en"
+                      ? "Export YOLO/COCO/VOC/CSV or import AI predictions"
+                      : "Xuất YOLO/COCO/VOC/CSV hoặc nạp gợi ý AI"
+                  }
+                  onClick={() => setExportOpen(true)}
+                >
+                  <Download size={15} aria-hidden="true" />
+                  <span>{lang === "en" ? "Export & AI" : "Xuất và AI"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="admin-rail-btn"
+                  title={
+                    lang === "en"
+                      ? "View or edit Markdown annotation guidelines"
+                      : "Xem hoặc soạn hướng dẫn gán nhãn (Markdown)"
+                  }
+                  onClick={() => setGuidelinesOpen(true)}
+                >
+                  <BookOpen size={15} aria-hidden="true" />
+                  <span>{lang === "en" ? "Guidelines" : "Hướng dẫn"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="admin-rail-btn"
+                  title={
+                    lang === "en"
+                      ? "Edit project settings, classes, workflow or delete project"
+                      : "Sửa tên, lớp nhãn, quy trình hoặc xóa dự án"
+                  }
+                  onClick={() => setSettingsOpen(true)}
+                >
+                  <Settings size={15} aria-hidden="true" />
+                  <span>
+                    {lang === "en" ? "Project settings" : "Cài đặt dự án"}
+                  </span>
+                </button>
+              </>
+            )}
           </nav>
           <ResizeHandle
             ariaLabel={
@@ -1629,7 +1728,7 @@ export function Dashboard() {
                                           { role: nextRole },
                                           { method: "PATCH" },
                                         );
-                                        N(
+                                        notify(
                                           `Đã đổi vai trò của ${m.name} thành ${roles[nextRole]}.`,
                                         );
                                       });
@@ -2434,7 +2533,7 @@ export function Dashboard() {
         onCreated={(created) => {
           setCreateProjOpen(false);
           handleSwitchProject(created.id);
-          N(`Đã tạo và chuyển sang dự án "${created.name}".`);
+          notify(`Đã tạo và chuyển sang dự án "${created.name}".`);
         }}
       />
       <ProjectSettingsModal
@@ -2444,7 +2543,7 @@ export function Dashboard() {
         onUpdated={(updated) => {
           setSettingsOpen(false);
           void run(async () => {
-            N(`Đã lưu cài đặt dự án "${updated.name}".`);
+            notify(`Đã lưu cài đặt dự án "${updated.name}".`);
           });
         }}
         onDeleted={(deletedId) => {
@@ -2465,7 +2564,7 @@ export function Dashboard() {
         onClose={() => setUploadOpen(false)}
         onUploaded={(res) => {
           void run(async () => {
-            N(`Đã tải lên ${res.added} mẫu mới vào dự án.`);
+            notify(`Đã tải lên ${res.added} mẫu mới vào dự án.`);
           });
         }}
       />
@@ -2688,7 +2787,7 @@ export function Dashboard() {
           onSuccess={async (_action, label) => {
             const targetId = workflowRow.id;
             await run(async () => {
-              N(`Đã thực hiện "${label}" cho mẫu ${targetId}.`);
+              notify(`Đã thực hiện "${label}" cho mẫu ${targetId}.`);
               S({});
             });
             closeWorkflow();

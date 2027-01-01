@@ -1,5 +1,5 @@
 const { test, expect } = require("@playwright/test");
-const { login, setup } = require("./team-fixture.cjs");
+const { login, logoutUser, setup } = require("./team-fixture.cjs");
 const { execFileSync } = require("node:child_process");
 
 function makeSamplePngBuffer() {
@@ -75,8 +75,7 @@ test("multi-project wizard, web image upload, 1-step assignment, and classificat
   expect(created).toBeTruthy();
 
   // Log in as thao, switch to Weather Check project, classify with hotkey 1, submit!
-  await page.getByText("Đăng xuất", { exact: true }).click();
-  await page.locator(".gateway input").first().waitFor();
+  await logoutUser(page);
   await login(page, "thao");
   await page.locator(".proj-switcher-select").selectOption(created.id);
   await expect(page.locator(".task-id")).toHaveText("cloudy_01");

@@ -3843,3 +3843,173 @@ select option {
   width: 130px;
   accent-color: #0891b2;
 }
+
+/* =========================================================
+   Responsive Polish: Annotator & Reviewer Editor across Laptop / Tablet / Mobile
+   ========================================================= */
+.queue {
+  flex: 0 0 var(--queue-w, 228px);
+}
+
+.inspector {
+  flex: 0 0 var(--inspector-w, 284px);
+}
+
+.viewer.is-pair-lead {
+  flex: 0 0 calc(var(--pair-split, 50%) - 5px);
+}
+
+.viewer.is-pair-trail {
+  flex: 1 1 0;
+}
+
+.canvas-quick-bar {
+  max-width: calc(100% - 12px);
+}
+
+.insp-mobile-close {
+  display: none;
+  width: 32px;
+  flex-shrink: 0;
+  border: 0;
+  border-left: 1px solid var(--border);
+  background: transparent;
+  color: var(--ink-2);
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.insp-mobile-close:hover {
+  background: var(--bg-hover);
+  color: var(--ink);
+}
+
+/* Keep editor-bar clean single-row on 1024px–1200px laptops */
+@media (max-width: 1180px) {
+  .editor-wf-btn span {
+    display: none;
+  }
+  .editor-wf-btn {
+    padding: 0 7px !important;
+  }
+  .pair-view-btn span {
+    display: none;
+  }
+  .pair-view-btn {
+    padding: 0 7px !important;
+  }
+}
+
+/* Tablet & narrow viewports: stack Before/After vertically & make Inspector a clean closable side-drawer */
+@media (max-width: 900px) {
+  .stage {
+    flex-direction: column;
+  }
+  .viewer.is-pair-lead,
+  .viewer.is-pair-trail {
+    flex: 1 1 0 !important;
+  }
+  .inspector {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 30;
+    width: min(320px, 88vw) !important;
+    flex: none !important;
+    box-shadow: -8px 0 28px rgba(15, 23, 42, 0.22);
+  }
+  .insp-mobile-close {
+    display: inline-flex;
+  }
+  .queue {
+    width: min(260px, 82vw) !important;
+    flex: none !important;
+  }
+}
+
+/* Mobile phones (<= 640px): 0px horizontal overflow on Header, Editor Bar & Footer */
+@media (max-width: 640px) {
+  .app-header {
+    padding: 0 8px !important;
+    gap: 5px !important;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .app-header::-webkit-scrollbar {
+    display: none;
+  }
+  .app-header .brand span,
+  .app-header .rp-divider,
+  .app-header .header-progress,
+  .app-header .header-actor,
+  .app-header .ws-header-btn span,
+  .app-header .at-trigger span,
+  .app-header .header-logout span {
+    display: none !important;
+  }
+  .app-header .ws-header-btn,
+  .app-header .at-trigger,
+  .app-header .header-logout {
+    padding: 0 7px !important;
+    min-width: 28px;
+    justify-content: center;
+  }
+  .app-header .proj-switcher.is-compact {
+    max-width: 120px;
+  }
+
+  .editor-bar {
+    flex-wrap: nowrap !important;
+    overflow-x: auto;
+    scrollbar-width: none;
+    min-height: 38px;
+    padding: 3px 6px !important;
+    gap: 4px !important;
+  }
+  .editor-bar::-webkit-scrollbar {
+    display: none;
+  }
+  .editor-bar > * {
+    flex-shrink: 0;
+  }
+  .meta-step {
+    display: none;
+  }
+  .timer-readout {
+    display: none;
+  }
+
+  .tool-rail {
+    width: 36px;
+    padding: 4px 2px;
+  }
+
+  .editor-footer {
+    height: 44px !important;
+    min-height: 44px;
+    flex-wrap: nowrap !important;
+    padding: 0 8px !important;
+    gap: 6px !important;
+  }
+  .editor-footer .message,
+  .editor-footer .footer-readiness {
+    display: none;
+  }
+  .footer-actions {
+    width: 100%;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .footer-actions .nav-btn span {
+    display: none;
+  }
+  .footer-actions .nav-btn {
+    padding: 0 7px !important;
+  }
+  .footer-actions .rt-Button {
+    padding: 0 12px !important;
+    font-size: 12px !important;
+  }
+}

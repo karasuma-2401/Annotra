@@ -1,5 +1,5 @@
 const { test, expect } = require("@playwright/test");
-const { login, setup } = require("./team-fixture.cjs");
+const { login, logoutUser, setup } = require("./team-fixture.cjs");
 const zlib = require("node:zlib");
 
 function crc32(buf) {
@@ -114,8 +114,7 @@ test("Phase 3: Pair Slider/Flicker, Polygon drawing, AI predictions import, and 
   );
 
   // 3. Log in as minh, switch to Roof Poly QA, inspect AI confidence slider, accept AI box, draw 4-pt Polygon, submit
-  await page.getByText("Đăng xuất", { exact: true }).click();
-  await page.locator(".gateway input").first().waitFor();
+  await logoutUser(page);
   await login(page, "minh");
   await page.locator(".proj-switcher-select").selectOption(created.id);
   await expect(page.locator(".task-id")).toHaveText("roof_01");

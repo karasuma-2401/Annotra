@@ -4,14 +4,27 @@
 .proj-switcher {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 8px;
-  border-radius: var(--radius-xs, 4px);
-  border: 1px solid var(--border-strong, #c5cedb);
-  background: var(--bg-elevated, #f8fafc);
+  gap: 7px;
+  height: 32px;
+  padding: 0 10px 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--accent-border, rgba(199, 81, 33, 0.38));
+  background: var(--accent-soft, rgba(199, 81, 33, 0.08));
   color: var(--ink, #111827);
-  max-width: 240px;
+  max-width: 260px;
+  transition:
+    border-color 0.12s ease,
+    box-shadow 0.12s ease,
+    background-color 0.12s ease;
+}
+
+.proj-switcher:hover {
+  border-color: var(--accent-solid, #c75121);
+}
+
+.proj-switcher:focus-within {
+  border-color: var(--accent-solid, #c75121);
+  box-shadow: 0 0 0 2px var(--accent-soft, rgba(199, 81, 33, 0.18));
 }
 
 .proj-switcher.is-compact {
@@ -20,23 +33,32 @@
 }
 
 .proj-switcher-icon {
-  color: var(--accent-text, #b34317);
+  color: var(--accent-solid, #c75121);
   flex-shrink: 0;
 }
 
 .proj-switcher-select {
   border: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
   background: transparent !important;
   height: 100% !important;
-  padding: 0 !important;
+  padding: 0 2px 0 0 !important;
   font: inherit;
-  font-size: 12px !important;
-  font-weight: 600;
+  font-size: 13px !important;
+  font-weight: 700;
   color: var(--ink, #111827);
   cursor: pointer;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.proj-switcher-select:focus,
+.proj-switcher-select:focus-visible {
+  border: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
 }
 
 .proj-backdrop {

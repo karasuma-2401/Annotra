@@ -135,6 +135,13 @@ test("Full CRUD UI (Project Settings, Sample Delete, Member Role/Delete, Unassig
   expect(adminAudit.headerWrapped).toBe(false);
   await page.screenshot({ path: "private/audit-admin-header.png" });
 
+  // 1b. Verify unified Admin User Menu (Language, Theme, Account, Logout)
+  await page.locator(".admin-user-btn").click();
+  await expect(page.locator(".admin-user-menu")).toBeVisible();
+  await page.screenshot({ path: "private/audit-user-menu.png" });
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".admin-user-menu")).toBeHidden();
+
   // 2. Invite a fresh member, verify Delete Member works cleanly
   await page.locator(".invite-box summary").click();
   await page.locator('.invite-box [name="name"]').fill("temp_qa");
@@ -201,7 +208,7 @@ test("Full CRUD UI (Project Settings, Sample Delete, Member Role/Delete, Unassig
   );
 
   // 3b. Wave 1: Test Left App Rail -> Project Cards View + A11y + Screenshot
-  await page.locator(".admin-rail-btn", { hasText: "Dự án" }).click();
+  await page.locator(".admin-rail-btn", { hasText: /^Dự án/ }).click();
   await expect(page.locator(".proj-cards-grid")).toBeVisible();
   const cardsAudit = await runA11yAudit(page, "project-cards");
   expect(cardsAudit.orphanedInputs).toEqual([]);
@@ -302,7 +309,7 @@ test("Full CRUD UI (Project Settings, Sample Delete, Member Role/Delete, Unassig
     page.locator(".trash-row", { hasText: "Full CRUD Edited" }),
   ).toHaveCount(0);
 
-  await page.locator(".admin-rail-btn", { hasText: "Dự án" }).click();
+  await page.locator(".admin-rail-btn", { hasText: /^Dự án/ }).click();
   await page
     .getByRole("button", { name: "Chuyển Full CRUD Edited vào thùng rác" })
     .click();
