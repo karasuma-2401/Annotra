@@ -55,6 +55,31 @@ settings_table = sa.Table(
     sa.Column("key", sa.String, primary_key=True),
     sa.Column("value", sa.String, nullable=False),
 )
+comments_table = sa.Table(
+    "studio_comment",
+    meta,
+    sa.Column("id", sa.String, primary_key=True),
+    sa.Column("project", sa.String, nullable=False, index=True),
+    sa.Column("key", sa.String, nullable=False, index=True),
+    sa.Column("side", sa.String, nullable=False, default="real"),
+    sa.Column("x", sa.Float, nullable=True),
+    sa.Column("y", sa.Float, nullable=True),
+    sa.Column("author", sa.String, nullable=False),
+    sa.Column("body", sa.String, nullable=False),
+    sa.Column("resolved", sa.Boolean, nullable=False, default=False),
+    sa.Column("resolved_by", sa.String, nullable=False, default=""),
+    sa.Column("created_at", sa.Float, nullable=False),
+    sa.Column("resolved_at", sa.Float, nullable=True),
+)
+sample_tags_table = sa.Table(
+    "studio_sample_tag",
+    meta,
+    sa.Column("project", sa.String, primary_key=True),
+    sa.Column("key", sa.String, primary_key=True),
+    sa.Column("tag", sa.String, primary_key=True),
+    sa.Column("created_by", sa.String, nullable=False, default=""),
+    sa.Column("created_at", sa.Float, nullable=False),
+)
 
 
 def detect_pair_side(filename: str) -> tuple[str, str] | None:
@@ -555,6 +580,8 @@ class ProjectManager:
         conn.execute(events_table.delete().where(events_table.c.project == project_id))
         conn.execute(jobs_table.delete().where(jobs_table.c.project == project_id))
         conn.execute(audit_table.delete().where(audit_table.c.project == project_id))
+        conn.execute(comments_table.delete().where(comments_table.c.project == project_id))
+        conn.execute(sample_tags_table.delete().where(sample_tags_table.c.project == project_id))
         conn.execute(samples_table.delete().where(s.project == project_id))
         conn.execute(projects_table.delete().where(p.id == project_id))
         if project_id == self.default_id:
@@ -636,6 +663,18 @@ class ProjectManager:
             jobs_table.delete().where(j.project == project_id, j.key.in_(clean_keys))
         )
         conn.execute(
+            comments_table.delete().where(
+                comments_table.c.project == project_id,
+                comments_table.c.key.in_(clean_keys),
+            )
+        )
+        conn.execute(
+            sample_tags_table.delete().where(
+                sample_tags_table.c.project == project_id,
+                sample_tags_table.c.key.in_(clean_keys),
+            )
+        )
+        conn.execute(
             samples_table.delete().where(s.project == project_id, s.key.in_(clean_keys))
         )
         purged_files = self._cleanup_unreferenced_hashes(conn, candidate_hashes)
@@ -671,6 +710,196 @@ class ProjectManager:
             .values(deleted_at=None)
         )
         return {"restored": int(res.rowcount or 0)}
+
+    # --- Wave 2: Guidelines, Pinned Comments, Sample Tags ---
+
+    def update_guidelines(self, conn, project_id: str, guidelines: str) -> dict[str, Any]:
+        p = projects_table.c
+        row = conn.execute(
+            sa.select(projects_table).where(p.id == project_id, p.deleted_at.is_(None))
+        ).mappings().first()
+        if not row:
+            raise HTTPException(404, "Không tìm thấy dự án")
+        text = (guidelines or "").strip()[:20000]
+        next_schema = dict(row["schema"] or {})
+        next_schema["guidelines"] = text
+        conn.execute(
+            projects_table.update().where(p.id == project_id).values(schema=next_schema)
+        )
+        return {"project": project_id, "guidelines": text}
+
+    def list_comments(self, conn, project_id: str, key: str) -> list[dict[str, Any]]:
+        c = comments_table.c
+        rows = conn.execute(
+            sa.select(comments_table)
+            .where(c.project == project_id, c.key == key)
+            .order_by(c.created_at.asc())
+        ).mappings().all()
+        return [dict(r) for r in rows]
+
+    def open_comment_counts(self, conn, project_id: str) -> dict[str, int]:
+        c = comments_table.c
+        rows = conn.execute(
+            sa.select(c.key, sa.func.count().label("n"))
+            .where(c.project == project_id, c.resolved.is_(False))
+            .group_by(c.key)
+        ).all()
+        return {r.key: int(r.n) for r in rows}
+
+    def add_comment(
+        self,
+        conn,
+        project_id: str,
+        key: str,
+        *,
+        author: str,
+        body: str,
+        side: str = "real",
+        x: float | None = None,
+        y: float | None = None,
+    ) -> dict[str, Any]:
+        clean_body = (body or "").strip()
+        if not clean_body:
+            raise HTTPException(422, "Nội dung ghi chú không được để trống")
+        if len(clean_body) > 1000:
+            raise HTTPException(422, "Nội dung ghi chú tối đa 1000 ký tự")
+        nx = max(0.0, min(1.0, float(x))) if x is not None else None
+        ny = max(0.0, min(1.0, float(y))) if y is not None else None
+        cid = secrets.token_hex(6)
+        now = time.time()
+        record = {
+            "id": cid,
+            "project": project_id,
+            "key": key,
+            "side": (side or "real")[:32],
+            "x": nx,
+            "y": ny,
+            "author": author,
+            "body": clean_body,
+            "resolved": False,
+            "resolved_by": "",
+            "created_at": now,
+            "resolved_at": None,
+        }
+        conn.execute(comments_table.insert().values(**record))
+        return record
+
+    def update_comment(
+        self,
+        conn,
+        project_id: str,
+        comment_id: str,
+        *,
+        actor: str,
+        is_admin: bool,
+        resolved: bool | None = None,
+        body: str | None = None,
+    ) -> dict[str, Any]:
+        c = comments_table.c
+        row = conn.execute(
+            sa.select(comments_table).where(c.project == project_id, c.id == comment_id)
+        ).mappings().first()
+        if not row:
+            raise HTTPException(404, "Không tìm thấy bình luận")
+        updates: dict[str, Any] = {}
+        if body is not None:
+            if not is_admin and row["author"] != actor:
+                raise HTTPException(403, "Chỉ tác giả hoặc quản trị viên mới được sửa nội dung")
+            clean_body = body.strip()
+            if not clean_body:
+                raise HTTPException(422, "Nội dung không được để trống")
+            updates["body"] = clean_body[:1000]
+        if resolved is not None:
+            updates["resolved"] = bool(resolved)
+            updates["resolved_by"] = actor if resolved else ""
+            updates["resolved_at"] = time.time() if resolved else None
+        if updates:
+            conn.execute(
+                comments_table.update()
+                .where(c.project == project_id, c.id == comment_id)
+                .values(**updates)
+            )
+        updated = conn.execute(
+            sa.select(comments_table).where(c.project == project_id, c.id == comment_id)
+        ).mappings().first()
+        return dict(updated)
+
+    def delete_comment(
+        self,
+        conn,
+        project_id: str,
+        comment_id: str,
+        *,
+        actor: str,
+        is_admin: bool,
+    ) -> dict[str, Any]:
+        c = comments_table.c
+        row = conn.execute(
+            sa.select(c.author).where(c.project == project_id, c.id == comment_id)
+        ).first()
+        if not row:
+            raise HTTPException(404, "Không tìm thấy bình luận")
+        if not is_admin and row.author != actor:
+            raise HTTPException(403, "Chỉ tác giả hoặc quản trị viên mới được xóa bình luận")
+        conn.execute(
+            comments_table.delete().where(c.project == project_id, c.id == comment_id)
+        )
+        return {"deleted": True, "id": comment_id}
+
+    def list_project_tags(self, conn, project_id: str) -> dict[str, Any]:
+        t = sample_tags_table.c
+        rows = conn.execute(
+            sa.select(t.key, t.tag)
+            .where(t.project == project_id)
+            .order_by(t.tag.asc())
+        ).all()
+        by_sample: dict[str, list[str]] = {}
+        counts: dict[str, int] = {}
+        for r in rows:
+            by_sample.setdefault(r.key, []).append(r.tag)
+            counts[r.tag] = counts.get(r.tag, 0) + 1
+        return {"by_sample": by_sample, "counts": counts}
+
+    def get_sample_tags(self, conn, project_id: str, key: str) -> list[str]:
+        t = sample_tags_table.c
+        return list(
+            conn.scalars(
+                sa.select(t.tag)
+                .where(t.project == project_id, t.key == key)
+                .order_by(t.tag.asc())
+            ).all()
+        )
+
+    def set_sample_tags(
+        self, conn, project_id: str, key: str, tags: list[str], actor: str
+    ) -> list[str]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for raw in tags:
+            slug = re.sub(r"[^a-zA-Z0-9_\-\u00C0-\u024F\u1E00-\u1EFF ]+", "", str(raw).strip())
+            slug = re.sub(r"\s+", "_", slug).strip("_-")[:32]
+            if not slug or slug.lower() in seen:
+                continue
+            seen.add(slug.lower())
+            cleaned.append(slug)
+            if len(cleaned) >= 16:
+                break
+        t = sample_tags_table.c
+        conn.execute(
+            sample_tags_table.delete().where(t.project == project_id, t.key == key)
+        )
+        now = time.time()
+        for tag in cleaned:
+            conn.execute(
+                sample_tags_table.insert().values(
+                    project=project_id,
+                    key=key,
+                    tag=tag,
+                    created_by=actor,
+                    created_at=now,
+                )
+            )
+        return sorted(cleaned)
 
     def add_uploaded_samples(
         self,

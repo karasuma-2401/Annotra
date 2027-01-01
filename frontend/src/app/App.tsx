@@ -440,6 +440,11 @@ export function App() {
             inspector={() => togglePanel("right")}
             prev={() => void go(tasks[idx - 1]?.id || "")}
             next={() => void go(tasks[idx + 1]?.id || "")}
+            filmstrip={tasks.map((item) => ({
+              id: item.id,
+              state: item.state,
+            }))}
+            onJump={(id) => void go(id)}
             onDraftSaved={() => {
               list((prev) =>
                 prev.map((item) =>

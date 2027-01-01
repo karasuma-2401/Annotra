@@ -1,9 +1,16 @@
 import React, { useState, useRef, useEffect, useMemo } from "react";
 
-import { type Task, type Draft, type SaveIssue } from "./types";
+import {
+  type Task,
+  type Draft,
+  type SaveIssue,
+  type DisplayAdjustments,
+  DEFAULT_DISPLAY,
+} from "./types";
 
 import {
   base,
+  clip,
   type Box,
   type ShapeEditPayload,
   type ShapeType,
@@ -13,6 +20,16 @@ import {
 } from "./Viewer";
 
 import { PairCompareView, type PairViewMode } from "./PairCompareView";
+
+import { copyBoxesToClipboard, pasteBoxesFromClipboard } from "./clipboard";
+
+import { CommentsTagsPane } from "./CommentsTagsPane";
+
+import { GuidelinesDrawer } from "../projects/GuidelinesDrawer";
+
+import { type SampleComment } from "../projects/types";
+
+import { useProUi } from "../../shared/ProUi";
 
 import { identity, request } from "../../shared/session";
 
@@ -76,6 +93,13 @@ import {
   ChevronRight,
   ArrowRight,
   CornerUpLeft,
+  Plus,
+  Minus,
+  SunMedium,
+  BookOpen,
+  MapPin,
+  Film,
+  Scan,
 } from "lucide-react";
 
 import { Tool } from "../../shared/Tool";
@@ -105,10 +129,13 @@ type Props = {
   onDraftSaved?: () => void;
   onWorkflowDone: () => Promise<boolean>;
   readOnlyPreview?: boolean;
+  filmstrip?: { id: string; state?: string; thumbSide?: string }[];
+  onJump?: (id: string) => void;
 };
 
 export function Editor(p: Props) {
-  const { t: tr } = useLocale();
+  const { t: tr, lang } = useLocale();
+  const { toast } = useProUi();
   const [t, T] = useState<Task>();
   const [d, D] = useState<Draft>();
   const [urls, U] = useState<Record<string, string>>(() => {
@@ -137,7 +164,25 @@ export function Editor(p: Props) {
     () => new Set(),
   );
   const [showDiff, setShowDiff] = useState(false);
-  const [inspTab, setInspTab] = useState<"objects" | "summary">("objects");
+  const [inspTab, setInspTab] = useState<"objects" | "summary" | "comments">(
+    "objects",
+  );
+  const [crosshair, setCrosshair] = useState(false);
+  const [display, setDisplay] = useState<DisplayAdjustments>(DEFAULT_DISPLAY);
+  const [displayOpen, setDisplayOpen] = useState(false);
+  const [lockedIds, setLockedIds] = useState<Set<string>>(() => new Set());
+  const [filmstripOpen, setFilmstripOpen] = useState(false);
+  const [guidelinesOpen, setGuidelinesOpen] = useState(false);
+  const [guidelinesText, setGuidelinesText] = useState("");
+  const [sampleTags, setSampleTags] = useState<string[]>([]);
+  const [comments, setComments] = useState<SampleComment[]>([]);
+  const [pinMode, setPinMode] = useState(false);
+  const [pendingPin, setPendingPin] = useState<{
+    side: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [activeCommentId, setActiveCommentId] = useState("");
   const [sync, Y] = useState(true);
   const [focus, Z] = useState("");
   const [cam, V] = useState<Record<string, typeof base>>({});
@@ -265,6 +310,15 @@ export function Editor(p: Props) {
       // Render workspace & boxes immediately without waiting for heavy PNG transfers.
       T(task);
       D(data);
+      setSampleTags(task.tags ?? []);
+      setGuidelinesText(task.guidelines ?? task.schema?.guidelines ?? "");
+      void request(
+        `projects/${encodeURIComponent(p.project)}/samples/${encodeURIComponent(p.current)}/comments`,
+      )
+        .then((list: SampleComment[]) => {
+          if (live && Array.isArray(list)) setComments(list);
+        })
+        .catch(() => {});
       latest.current = data;
       setHasDirty(dirty.current);
       C(task.classes[0] || "");
@@ -840,7 +894,130 @@ export function Editor(p: Props) {
   }
 
   function remove() {
-    if (o) removeBox(o);
+    if (o && !lockedIds.has(o.id)) removeBox(o);
+  }
+
+  function toggleBoxLock(box: Box) {
+    setLockedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(box.id)) next.delete(box.id);
+      else next.add(box.id);
+      return next;
+    });
+  }
+
+  function zoomBy(factor: number) {
+    if (!t) return;
+    const targetSide = focus || orderSides(t.sizes)[0];
+    if (!targetSide) return;
+    const cur = cam[targetSide] || base;
+    const nextZ = clip(cur.z * factor, 1, 16);
+    view(targetSide, nextZ === 1 ? base : { ...cur, z: nextZ });
+  }
+
+  function handleCopyBoxes() {
+    if (!t || !d) return;
+    const targetSide = o?.side || focus || orderSides(t.sizes)[0];
+    const size = t.sizes[targetSide];
+    if (!size) return;
+    const toCopy = o
+      ? [o]
+      : d.boxes.filter(
+          (b) => b.side === targetSide && b.decision !== "rejected",
+        );
+    const n = copyBoxesToClipboard(t.id, targetSide, toCopy, size);
+    if (n > 0) {
+      toast(
+        lang === "en"
+          ? `Copied ${n} box(es) (normalized)`
+          : `Đã sao chép ${n} khung (chuẩn hóa tỷ lệ)`,
+        "info",
+      );
+    }
+  }
+
+  function handlePasteBoxes() {
+    if (!t || !d || frozen) return;
+    const targetSide = focus || orderSides(t.sizes)[0];
+    const size = t.sizes[targetSide];
+    if (!size) return;
+    const pasted = pasteBoxesFromClipboard(
+      t.id,
+      targetSide,
+      size,
+      t.classes,
+      cls || t.classes[0] || "",
+    );
+    if (!pasted.length) {
+      toast(
+        lang === "en"
+          ? "Clipboard is empty"
+          : "Chưa có khung nào trong bộ nhớ tạm",
+        "warn",
+      );
+      return;
+    }
+    change({ ...d, boxes: [...d.boxes, ...pasted] });
+    S(pasted[pasted.length - 1].id);
+    modeSet("select");
+    H(true);
+    setInspTab("objects");
+    toast(
+      lang === "en"
+        ? `Pasted ${pasted.length} box(es)`
+        : `Đã dán ${pasted.length} khung sang mẫu hiện tại`,
+      "ok",
+    );
+  }
+
+  async function handleAddComment(
+    body: string,
+    pin: { side: string; x: number; y: number } | null,
+  ) {
+    if (!t) return;
+    const side = pin?.side || focus || orderSides(t.sizes)[0] || "real";
+    const created: SampleComment = await request(
+      `projects/${encodeURIComponent(p.project)}/samples/${encodeURIComponent(p.current)}/comments`,
+      {
+        side,
+        x: pin ? pin.x : null,
+        y: pin ? pin.y : null,
+        body,
+      },
+    );
+    setComments((prev) => [...prev, created]);
+    setPendingPin(null);
+    setPinMode(false);
+    setActiveCommentId(created.id);
+    toast(lang === "en" ? "Comment added" : "Đã thêm ghi chú ghim", "ok");
+  }
+
+  async function handleToggleResolveComment(cm: SampleComment) {
+    const updated: SampleComment = await request(
+      `projects/${encodeURIComponent(p.project)}/comments/${encodeURIComponent(cm.id)}`,
+      { resolved: !cm.resolved },
+      { method: "PATCH" },
+    );
+    setComments((prev) => prev.map((x) => (x.id === cm.id ? updated : x)));
+  }
+
+  async function handleDeleteComment(commentId: string) {
+    await request(
+      `projects/${encodeURIComponent(p.project)}/comments/${encodeURIComponent(commentId)}`,
+      undefined,
+      { method: "DELETE" },
+    );
+    setComments((prev) => prev.filter((x) => x.id !== commentId));
+    if (activeCommentId === commentId) setActiveCommentId("");
+  }
+
+  async function handleUpdateTags(nextTags: string[]) {
+    const res: { tags: string[] } = await request(
+      `projects/${encodeURIComponent(p.project)}/samples/${encodeURIComponent(p.current)}/tags`,
+      { tags: nextTags },
+      { method: "PUT" },
+    );
+    setSampleTags(res.tags);
   }
 
   useEffect(() => {
@@ -849,6 +1026,7 @@ export function Editor(p: Props) {
         !t ||
         !d ||
         workflowOpen ||
+        guidelinesOpen ||
         p.modalOpen ||
         e.defaultPrevented ||
         e.target instanceof HTMLInputElement ||
@@ -869,6 +1047,8 @@ export function Editor(p: Props) {
       if (e.ctrlKey) {
         if (k === "enter") void submit();
         else if (k === "z" || k === "y") undo(k === "z" && !e.shiftKey);
+        else if (k === "c") handleCopyBoxes();
+        else if (k === "v") handlePasteBoxes();
         else return;
         e.preventDefault();
         return;
@@ -898,20 +1078,37 @@ export function Editor(p: Props) {
         acceptBox(o);
         return;
       }
+      if (k === "c") {
+        setCrosshair((v) => !v);
+        return;
+      }
+      if (k === "m") {
+        setPinMode((v) => !v);
+        if (!p.right) p.inspector();
+        setInspTab("comments");
+        return;
+      }
       if (k === "d") {
         setFocusDim((v) => !v);
         return;
       }
       if (k === "b") {
+        setPinMode(false);
         modeSet("draw");
         H(true);
       }
-      if (k === "v") modeSet("select");
+      if (k === "v") {
+        setPinMode(false);
+        modeSet("select");
+      }
       if (k === "g") G(!grid);
       if (k === "h") H(!show);
       if (k === "escape") {
         if (helpOpen) return;
-        if (focus || sel || mode !== "select") {
+        if (pinMode) {
+          setPinMode(false);
+          setPendingPin(null);
+        } else if (focus || sel || mode !== "select") {
           Z("");
           S("");
           modeSet("select");
@@ -1189,6 +1386,20 @@ export function Editor(p: Props) {
         !!t.schema?.require_step2_reason &&
         !d.reason.trim());
   const zoomPercent = Math.round((cam[focus || sides[0]] || base).z * 100);
+  const displayModified =
+    display.brightness !== 100 ||
+    display.contrast !== 100 ||
+    display.saturation !== 100 ||
+    display.invert ||
+    display.fillOpacity !== 14;
+  const imageFilter =
+    display.brightness !== 100 ||
+    display.contrast !== 100 ||
+    display.saturation !== 100 ||
+    display.invert
+      ? `brightness(${display.brightness}%) contrast(${display.contrast}%) saturate(${display.saturation}%)${display.invert ? " invert(1)" : ""}`
+      : undefined;
+  const openCommentsCount = comments.filter((c) => !c.resolved).length;
   const diffChanges =
     step1Diff.counts.added +
     step1Diff.counts.modified +
@@ -1264,13 +1475,164 @@ export function Editor(p: Props) {
               aria-label="Thu phóng"
             >
               <Tool
-                icon={<RotateCcw />}
-                label={tr("resetZoom")}
-                click={() => V({})}
+                icon={<Minus />}
+                label={lang === "en" ? "Zoom out (−)" : "Thu phóng (−)"}
+                click={() => zoomBy(1 / 1.25)}
+                disabled={zoomPercent <= 100}
               />
               <Tooltip content={tr("zoomTip")}>
-                <span className="zoom-readout">{zoomPercent}%</span>
+                <button
+                  type="button"
+                  className="zoom-readout-btn"
+                  aria-label={tr("resetZoom")}
+                  title={tr("resetZoom")}
+                  onClick={() => V({})}
+                >
+                  {zoomPercent}%
+                </button>
               </Tooltip>
+              <Tool
+                icon={<Plus />}
+                label={lang === "en" ? "Zoom in (+)" : "Thu phóng (+)"}
+                click={() => zoomBy(1.25)}
+              />
+              <Popover.Root open={displayOpen} onOpenChange={setDisplayOpen}>
+                <Tooltip
+                  content={
+                    lang === "en"
+                      ? "Display adjustments (Brightness / Contrast / Fill)"
+                      : "Chỉnh hiển thị ảnh (Sáng / Tương phản / Độ đậm khung)"
+                  }
+                >
+                  <span className="ws-tooltip-wrap">
+                    <Popover.Trigger>
+                      <button
+                        type="button"
+                        aria-label={
+                          lang === "en"
+                            ? "Image display adjustments"
+                            : "Chỉnh hiển thị ảnh"
+                        }
+                        className={
+                          "icon-btn" +
+                          (displayOpen || displayModified ? " active" : "")
+                        }
+                      >
+                        <SunMedium />
+                      </button>
+                    </Popover.Trigger>
+                  </span>
+                </Tooltip>
+                <Popover.Content
+                  align="center"
+                  side="bottom"
+                  sideOffset={8}
+                  className="display-popover"
+                >
+                  <div className="disp-head">
+                    <strong>
+                      {lang === "en" ? "Display Adjustments" : "Chỉnh hiển thị"}
+                    </strong>
+                    <button
+                      type="button"
+                      className="disp-reset"
+                      onClick={() => setDisplay(DEFAULT_DISPLAY)}
+                    >
+                      <RotateCcw size={11} />
+                      <span>Reset</span>
+                    </button>
+                  </div>
+                  <label className="disp-row">
+                    <span>
+                      {lang === "en" ? "Brightness" : "Độ sáng"}{" "}
+                      <b>{display.brightness}%</b>
+                    </span>
+                    <input
+                      type="range"
+                      min={40}
+                      max={200}
+                      value={display.brightness}
+                      onChange={(e) =>
+                        setDisplay((prev) => ({
+                          ...prev,
+                          brightness: Number(e.target.value),
+                        }))
+                      }
+                    />
+                  </label>
+                  <label className="disp-row">
+                    <span>
+                      {lang === "en" ? "Contrast" : "Tương phản"}{" "}
+                      <b>{display.contrast}%</b>
+                    </span>
+                    <input
+                      type="range"
+                      min={40}
+                      max={200}
+                      value={display.contrast}
+                      onChange={(e) =>
+                        setDisplay((prev) => ({
+                          ...prev,
+                          contrast: Number(e.target.value),
+                        }))
+                      }
+                    />
+                  </label>
+                  <label className="disp-row">
+                    <span>
+                      {lang === "en" ? "Saturation" : "Độ bão hòa"}{" "}
+                      <b>{display.saturation}%</b>
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={200}
+                      value={display.saturation}
+                      onChange={(e) =>
+                        setDisplay((prev) => ({
+                          ...prev,
+                          saturation: Number(e.target.value),
+                        }))
+                      }
+                    />
+                  </label>
+                  <label className="disp-row">
+                    <span>
+                      {lang === "en" ? "Label Fill" : "Độ phủ màu nhãn"}{" "}
+                      <b>{display.fillOpacity}%</b>
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={60}
+                      value={display.fillOpacity}
+                      onChange={(e) =>
+                        setDisplay((prev) => ({
+                          ...prev,
+                          fillOpacity: Number(e.target.value),
+                        }))
+                      }
+                    />
+                  </label>
+                  <label className="disp-check">
+                    <input
+                      type="checkbox"
+                      checked={display.invert}
+                      onChange={(e) =>
+                        setDisplay((prev) => ({
+                          ...prev,
+                          invert: e.target.checked,
+                        }))
+                      }
+                    />
+                    <span>
+                      {lang === "en"
+                        ? "Invert colors (X-ray / night mode)"
+                        : "Đảo ngược màu ảnh"}
+                    </span>
+                  </label>
+                </Popover.Content>
+              </Popover.Root>
             </div>
 
             {paired && (
@@ -1304,6 +1666,21 @@ export function Editor(p: Props) {
           </div>
 
           <div className="editor-right-controls">
+            <button
+              type="button"
+              className={
+                "editor-wf-btn" + (guidelinesText.trim() ? " has-guide" : "")
+              }
+              title={
+                lang === "en"
+                  ? "Open project annotation guidelines"
+                  : "Mở hướng dẫn gán nhãn của dự án"
+              }
+              onClick={() => setGuidelinesOpen(true)}
+            >
+              <BookOpen aria-hidden="true" />
+              <span>{lang === "en" ? "Guidelines" : "Hướng dẫn"}</span>
+            </button>
             <Tooltip
               content={locked ? tr("versionsTipLocked") : tr("versionsTipOpen")}
             >
@@ -1668,11 +2045,41 @@ export function Editor(p: Props) {
                       click={() => G(!grid)}
                     />
                     <Tool
+                      icon={<Scan />}
+                      active={crosshair}
+                      label={
+                        crosshair
+                          ? lang === "en"
+                            ? "Hide crosshair"
+                            : "Tắt đường gióng chữ thập"
+                          : lang === "en"
+                            ? "Show crosshair"
+                            : "Bật đường gióng chữ thập"
+                      }
+                      shortcut="C"
+                      click={() => setCrosshair((v) => !v)}
+                    />
+                    <Tool
                       icon={<Eye />}
                       active={show}
                       label={show ? tr("boxesHide") : tr("boxesShow")}
                       shortcut="H"
                       click={() => H(!show)}
+                    />
+                    <Tool
+                      icon={<MapPin />}
+                      active={pinMode}
+                      label={
+                        lang === "en"
+                          ? "Pin comment on image"
+                          : "Ghim ghi chú lên ảnh"
+                      }
+                      shortcut="M"
+                      click={() => {
+                        setPinMode((v) => !v);
+                        if (!p.right) p.inspector();
+                        setInspTab("comments");
+                      }}
                     />
                   </>
                 )}
@@ -1768,6 +2175,10 @@ export function Editor(p: Props) {
                 show={show}
                 hiddenClasses={hiddenClasses}
                 minConfidence={minConfidence}
+                cam={cam.after || cam.before || base}
+                onView={(v) => view("after", v)}
+                imageFilter={imageFilter}
+                fillOpacity={display.fillOpacity}
               />
             ) : (
               sides
@@ -1800,6 +2211,24 @@ export function Editor(p: Props) {
                     classColors={classColors}
                     disableDrawing={isClassification}
                     grid={grid}
+                    crosshair={crosshair}
+                    imageFilter={imageFilter}
+                    fillOpacity={display.fillOpacity}
+                    lockedIds={lockedIds}
+                    onToggleLock={toggleBoxLock}
+                    comments={comments}
+                    pinMode={pinMode}
+                    activeCommentId={activeCommentId}
+                    onPlacePin={(xNorm, yNorm) => {
+                      setPendingPin({ side, x: xNorm, y: yNorm });
+                      if (!p.right) p.inspector();
+                      setInspTab("comments");
+                    }}
+                    onSelectComment={(cid) => {
+                      setActiveCommentId(cid);
+                      if (!p.right) p.inspector();
+                      setInspTab("comments");
+                    }}
                     show={show}
                     focus={!!focus}
                     expand={() => Z(focus ? "" : side)}
@@ -1938,6 +2367,27 @@ export function Editor(p: Props) {
           </div>
         )}
 
+        {filmstripOpen && p.filmstrip && p.filmstrip.length > 1 && p.onJump && (
+          <div className="editor-filmstrip" aria-label="Dải chọn nhanh mẫu">
+            {p.filmstrip.map((item, i) => (
+              <button
+                key={item.id}
+                type="button"
+                className={
+                  "film-chip" +
+                  (item.id === p.current ? " is-current" : "") +
+                  (item.state ? ` is-${item.state}` : "")
+                }
+                disabled={busy || reloading}
+                onClick={() => p.onJump?.(item.id)}
+              >
+                <span className="film-idx">{i + 1}</span>
+                <span className="film-id">{item.id}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
         <footer className="editor-footer">
           <div className={"message " + msgClass} role="status">
             <span className="message-text">{msg}</span>
@@ -1972,6 +2422,22 @@ export function Editor(p: Props) {
             </button>
           )}
           <div className="footer-actions">
+            {p.filmstrip && p.filmstrip.length > 1 && p.onJump && (
+              <button
+                type="button"
+                className={"nav-btn" + (filmstripOpen ? " is-active" : "")}
+                aria-pressed={filmstripOpen}
+                title={
+                  lang === "en"
+                    ? "Toggle quick sample filmstrip"
+                    : "Bật / tắt dải chuyển mẫu nhanh"
+                }
+                onClick={() => setFilmstripOpen((v) => !v)}
+              >
+                <Film size={13} aria-hidden="true" />
+                <span>Filmstrip</span>
+              </button>
+            )}
             <div
               className="footer-nav-group"
               role="group"
@@ -2060,6 +2526,26 @@ export function Editor(p: Props) {
                 <span className="insp-tab-dot" aria-hidden="true" />
               )}
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={inspTab === "comments"}
+              className={
+                "insp-tab" + (inspTab === "comments" ? " is-active" : "")
+              }
+              onClick={() => setInspTab("comments")}
+            >
+              <span>{lang === "en" ? "Notes" : "Ghi chú"}</span>
+              {(openCommentsCount > 0 || sampleTags.length > 0) && (
+                <span
+                  className={
+                    "insp-tab-badge" + (openCommentsCount > 0 ? " is-warn" : "")
+                  }
+                >
+                  {openCommentsCount || sampleTags.length}
+                </span>
+              )}
+            </button>
           </div>
 
           {inspTab === "objects" ? (
@@ -2078,6 +2564,8 @@ export function Editor(p: Props) {
                 hoveredId={hoveredId}
                 activeClass={cls}
                 hiddenClasses={hiddenClasses}
+                lockedIds={lockedIds}
+                onToggleLock={toggleBoxLock}
                 minConfidence={minConfidence}
                 onMinConfidenceChange={setMinConfidence}
                 frozen={frozen}
@@ -2110,7 +2598,7 @@ export function Editor(p: Props) {
                 onPatch={patch}
               />
             )
-          ) : (
+          ) : inspTab === "summary" ? (
             <SampleSummary
               task={t}
               draft={d}
@@ -2127,9 +2615,44 @@ export function Editor(p: Props) {
                 }
               }}
             />
+          ) : (
+            <CommentsTagsPane
+              tags={sampleTags}
+              comments={comments}
+              pinMode={pinMode}
+              pendingPin={pendingPin}
+              activeCommentId={activeCommentId}
+              currentUser={identity.name}
+              isAdmin={identity.role === "admin"}
+              busy={busy}
+              onTogglePinMode={() => setPinMode((v) => !v)}
+              onCancelPendingPin={() => setPendingPin(null)}
+              onAddComment={handleAddComment}
+              onToggleResolve={handleToggleResolveComment}
+              onDeleteComment={handleDeleteComment}
+              onSelectComment={(cm) => {
+                setActiveCommentId(cm.id);
+                if (focus && cm.side !== focus) Z(cm.side);
+              }}
+              onUpdateTags={handleUpdateTags}
+            />
           )}
         </aside>
       )}
+      <GuidelinesDrawer
+        open={guidelinesOpen}
+        projectId={p.project}
+        guidelines={guidelinesText}
+        canEdit={identity.role === "admin"}
+        onClose={() => setGuidelinesOpen(false)}
+        onSaved={(next) => {
+          setGuidelinesText(next);
+          toast(
+            lang === "en" ? "Guidelines saved" : "Đã lưu hướng dẫn dự án",
+            "ok",
+          );
+        }}
+      />
       {workflowOpen && (
         <WorkflowDialog
           taskKey={p.current}

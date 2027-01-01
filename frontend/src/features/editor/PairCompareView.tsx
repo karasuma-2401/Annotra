@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { Play, Pause, ArrowLeftRight, Loader2 } from "lucide-react";
 import { useLocale } from "../../shared/i18n";
-import { type Box, colors } from "./Viewer";
+import { type Box, base, clip, colors } from "./Viewer";
 
 export type PairViewMode = "side" | "slider" | "flicker";
 
@@ -16,6 +16,10 @@ type Props = {
   show: boolean;
   hiddenClasses?: Set<string>;
   minConfidence?: number;
+  cam?: typeof base;
+  onView?: (v: typeof base) => void;
+  imageFilter?: string;
+  fillOpacity?: number;
 };
 
 export function PairCompareView({
@@ -29,6 +33,10 @@ export function PairCompareView({
   show,
   hiddenClasses,
   minConfidence = 0,
+  cam = base,
+  onView,
+  imageFilter,
+  fillOpacity = 14,
 }: Props) {
   const { t, lang } = useLocale();
   const [split, setSplit] = useState(50);
@@ -71,6 +79,17 @@ export function PairCompareView({
   );
 
   const s = Math.max(w, h) / 600;
+  const fillAlpha = clip(fillOpacity / 100, 0, 0.7);
+  const zoomStyle: React.CSSProperties = {
+    transform:
+      cam.z > 1
+        ? `scale(${cam.z}) translate(${(0.5 - cam.x) * 100}%, ${(0.5 - cam.y) * 100}%)`
+        : undefined,
+    transformOrigin: "center center",
+  };
+  const imgStyle: React.CSSProperties = {
+    ...(imageFilter ? { filter: imageFilter } : {}),
+  };
 
   function renderOverlay(side: "before" | "after") {
     if (!show) return null;
@@ -94,7 +113,7 @@ export function PairCompareView({
                 key={o.id}
                 points={o.points.map((pt) => `${pt[0]},${pt[1]}`).join(" ")}
                 fill={color}
-                fillOpacity={0.14}
+                fillOpacity={fillAlpha}
                 stroke={color}
                 strokeWidth={2 * s}
               />
@@ -131,7 +150,7 @@ export function PairCompareView({
                   : undefined
               }
               fill={color}
-              fillOpacity={0.12}
+              fillOpacity={fillAlpha}
               stroke={color}
               strokeWidth={2 * s}
             />
@@ -238,6 +257,11 @@ export function PairCompareView({
       <div
         ref={stageRef}
         className="viewer-stage pair-compare-stage"
+        onWheel={(e) => {
+          if (!onView) return;
+          const k = clip(cam.z * (e.deltaY > 0 ? 1 / 1.2 : 1.2), 1, 16);
+          onView(k === 1 ? base : { x: cam.x, y: cam.y, z: k });
+        }}
         onPointerDown={(e) => {
           if (mode === "slider") {
             dragging.current = true;
@@ -269,9 +293,14 @@ export function PairCompareView({
 
         {mode === "slider" ? (
           <>
-            <div className="pair-layer">
+            <div className="pair-layer" style={zoomStyle}>
               {afterUrl && (
-                <img src={afterUrl} alt={t("sideAfter")} draggable={false} />
+                <img
+                  src={afterUrl}
+                  alt={t("sideAfter")}
+                  style={imgStyle}
+                  draggable={false}
+                />
               )}
               {renderOverlay("after")}
               <span className="pair-corner-tag is-after">{t("sideAfter")}</span>
@@ -279,10 +308,18 @@ export function PairCompareView({
 
             <div
               className="pair-layer is-clipped"
-              style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}
+              style={{
+                ...zoomStyle,
+                clipPath: `inset(0 ${100 - split}% 0 0)`,
+              }}
             >
               {beforeUrl && (
-                <img src={beforeUrl} alt={t("sideBefore")} draggable={false} />
+                <img
+                  src={beforeUrl}
+                  alt={t("sideBefore")}
+                  style={imgStyle}
+                  draggable={false}
+                />
               )}
               {renderOverlay("before")}
               <span className="pair-corner-tag is-before">
@@ -301,11 +338,12 @@ export function PairCompareView({
             </div>
           </>
         ) : (
-          <div className="pair-layer">
+          <div className="pair-layer" style={zoomStyle}>
             {(activeSide === "before" ? beforeUrl : afterUrl) && (
               <img
                 src={activeSide === "before" ? beforeUrl : afterUrl}
                 alt={activeSide === "before" ? t("sideBefore") : t("sideAfter")}
+                style={imgStyle}
                 draggable={false}
               />
             )}

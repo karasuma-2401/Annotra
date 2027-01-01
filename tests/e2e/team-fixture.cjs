@@ -1,7 +1,19 @@
 const { expect } = require("@playwright/test");
 const password = "Fixture-Studio-Only-2026";
 let seeded = false;
+const savedCookies = new Map();
 async function login(page, name, code) {
+  if (!code && savedCookies.has(name)) {
+    await page.context().addCookies(savedCookies.get(name));
+    await page.goto("/");
+    const ok = await page
+      .locator("header")
+      .waitFor({ timeout: 2000 })
+      .then(() => true)
+      .catch(() => false);
+    if (ok) return;
+    savedCookies.delete(name);
+  }
   await page.goto("/");
   if (code) await page.getByText("Tôi có mã mời").click();
   const input = page.locator("[name=name]");
@@ -12,6 +24,9 @@ async function login(page, name, code) {
   await page.locator("[name=password]").fill(password);
   await page.locator("form .rt-Button").click();
   await page.locator("header").waitFor({ timeout: 6000 });
+  if (!code) {
+    savedCookies.set(name, await page.context().cookies());
+  }
 }
 async function activateByLink(page, link, expectedName) {
   await page.goto(link);

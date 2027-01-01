@@ -1,6 +1,15 @@
 import React from "react";
 import { Button } from "@radix-ui/themes";
-import { Copy, Trash2, Eye, EyeOff, ChevronRight, Check } from "lucide-react";
+import {
+  Copy,
+  Trash2,
+  Eye,
+  EyeOff,
+  ChevronRight,
+  Check,
+  Lock,
+  Unlock,
+} from "lucide-react";
 import { Tool } from "../../shared/Tool";
 import { useLocale } from "../../shared/i18n";
 import { type Box, colors } from "./Viewer";
@@ -13,6 +22,8 @@ type ObjectInspectorProps = {
   hoveredId: string;
   activeClass: string;
   hiddenClasses: Set<string>;
+  lockedIds?: Set<string>;
+  onToggleLock?: (box: Box) => void;
   minConfidence?: number;
   onMinConfidenceChange?: (v: number) => void;
   frozen: boolean;
@@ -33,6 +44,8 @@ export function ObjectInspector({
   hoveredId,
   activeClass,
   hiddenClasses,
+  lockedIds,
+  onToggleLock,
   minConfidence = 0,
   onMinConfidenceChange,
   frozen,
@@ -224,6 +237,13 @@ export function ObjectInspector({
                   {Math.round(b.confidence * 100)}%
                 </span>
               )}
+              {lockedIds?.has(b.id) && (
+                <Lock
+                  size={11}
+                  className="object-lock-icon"
+                  aria-label="Đã khóa"
+                />
+              )}
               {missingAttrs && (
                 <span className="object-incomplete-dot" aria-hidden="true" />
               )}
@@ -256,9 +276,26 @@ export function ObjectInspector({
                   label={t("quickCopy")}
                   click={onDuplicate}
                 />
+                {onToggleLock && (
+                  <Tool
+                    icon={lockedIds?.has(o.id) ? <Lock /> : <Unlock />}
+                    label={
+                      lockedIds?.has(o.id)
+                        ? lang === "en"
+                          ? "Unlock"
+                          : "Mở khóa đối tượng"
+                        : lang === "en"
+                          ? "Lock"
+                          : "Khóa đối tượng"
+                    }
+                    active={lockedIds?.has(o.id)}
+                    click={() => onToggleLock(o)}
+                  />
+                )}
                 <button
                   type="button"
                   className="danger-btn push"
+                  disabled={lockedIds?.has(o.id)}
                   onClick={onRemove}
                 >
                   <Trash2 />

@@ -79,6 +79,7 @@ class ProjectSchema(BaseModel):
     require_scan: bool = False
     require_step2_reason: bool = False
     ml_webhook_url: str = Field(default="", max_length=512)
+    guidelines: str = Field(default="", max_length=20000)
 
 
 TEMPLATES: dict[str, dict[str, Any]] = {
@@ -284,6 +285,7 @@ def legacy_project_schema(ontology: str = "v2.1", has_real: bool = False) -> dic
         "sample_attributes": [],
         "require_scan": True,
         "require_step2_reason": True,
+        "guidelines": "",
     }
 
 

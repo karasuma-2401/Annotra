@@ -43,6 +43,7 @@ export type ProjectSchema = {
   require_scan: boolean;
   require_step2_reason: boolean;
   ml_webhook_url?: string;
+  guidelines?: string;
 };
 
 export type ProjectTemplate = {
@@ -98,6 +99,59 @@ export type GalleryCard = {
   labels: string[];
   classes: string[];
   overlays: GalleryOverlay[];
+  tags?: string[];
+  open_comments?: number;
+};
+
+export type SampleComment = {
+  id: string;
+  project: string;
+  key: string;
+  side: string;
+  x: number | null;
+  y: number | null;
+  author: string;
+  body: string;
+  resolved: boolean;
+  resolved_by: string;
+  created_at: number;
+  resolved_at: number | null;
+};
+
+export type QaQueueItem = {
+  id: string;
+  stage: "done" | "review" | "draft" | "todo" | "unassigned";
+  qa_state:
+    | "approved"
+    | "needs_rework"
+    | "pending_review"
+    | "draft"
+    | "todo"
+    | "unassigned";
+  a: string;
+  b: string;
+  finished: string[];
+  box_count: number;
+  open_comments: number;
+  tags: string[];
+  iaa_score: number | null;
+  updated_at: number | null;
+  thumb_side: string;
+};
+
+export type QaQueueResponse = {
+  project: string;
+  workflow: WorkflowType;
+  supports_iaa: boolean;
+  counts: {
+    total: number;
+    pending_review: number;
+    open_comments: number;
+    low_iaa: number;
+    approved: number;
+    needs_rework: number;
+  };
+  items: QaQueueItem[];
 };
 
 export type TrashedSample = {

@@ -20,6 +20,22 @@ export type Draft = {
 
 export type Job = WorkspaceJob;
 
+export type DisplayAdjustments = {
+  brightness: number;
+  contrast: number;
+  saturation: number;
+  invert: boolean;
+  fillOpacity: number;
+};
+
+export const DEFAULT_DISPLAY: DisplayAdjustments = {
+  brightness: 100,
+  contrast: 100,
+  saturation: 100,
+  invert: false,
+  fillOpacity: 14,
+};
+
 export type Task = {
   id: string;
   step: string;
@@ -33,6 +49,8 @@ export type Task = {
   sizes: Record<string, number[]>;
   classes: string[];
   data: Draft;
+  tags?: string[];
+  guidelines?: string;
   baseline_boxes?: Box[] | null;
   instruction?: string | null;
   notice?: string;

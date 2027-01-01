@@ -297,13 +297,17 @@ def task(key: str, req: Request, u=actor_dependency):
         )
         is_legacy = pmeta.get("is_legacy", True)
         schema = (
-            legacy_project_schema(it["ontology"], "real" in it["images"])
+            {
+                **legacy_project_schema(it["ontology"], "real" in it["images"]),
+                "guidelines": (pmeta.get("schema") or {}).get("guidelines", ""),
+            }
             if is_legacy
             else pmeta["schema"]
         )
         class_list = (
             classes(it["ontology"]) if is_legacy else schema_class_names(schema)
         )
+        sample_tags = projects.get_sample_tags(conn, pid, key)
         return {
             "id": key,
             "step": step,
@@ -317,6 +321,8 @@ def task(key: str, req: Request, u=actor_dependency):
             "rev": last.rev if last else 0,
             "final": bool(last and last.final),
             "data": data,
+            "tags": sample_tags,
+            "guidelines": schema.get("guidelines", ""),
             "baseline_boxes": prev.data.get("boxes", []) if prev else None,
             "instruction": it.get("instruction", "Chưa có yêu cầu sinh")
             if data.get("revealed")

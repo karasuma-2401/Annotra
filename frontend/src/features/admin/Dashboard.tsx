@@ -25,9 +25,14 @@ import { ProjectCardsView, TrashView } from "../projects/ProjectCardsView";
 
 import { DatasetGallery } from "../projects/DatasetGallery";
 
+import { GuidelinesDrawer } from "../projects/GuidelinesDrawer";
+
+import { QaReviewView } from "./QaReviewView";
+
 import {
   type GalleryCard,
   type ProjectSummary,
+  type QaQueueResponse,
   type TrashedSample,
 } from "../projects/types";
 
@@ -58,6 +63,8 @@ import {
   Download,
   Trash2,
   UserMinus,
+  ShieldCheck,
+  BookOpen,
   ChevronRight,
   Check,
   Copy,
@@ -141,8 +148,11 @@ export function Dashboard() {
   const { lang } = useLocale();
   const { toast, confirm: confirmDialog } = useProUi();
   const [navSection, setNavSection] = useState<
-    "workspace" | "projects" | "trash"
+    "workspace" | "projects" | "qa" | "trash"
   >("workspace");
+  const [qaQueue, setQaQueue] = useState<QaQueueResponse | null>(null);
+  const [qaLoading, setQaLoading] = useState(false);
+  const [guidelinesOpen, setGuidelinesOpen] = useState(false);
   const [datasetView, setDatasetView] = useState<"table" | "gallery">("table");
   const [galleryCards, setGalleryCards] = useState<GalleryCard[]>([]);
   const [galleryLoading, setGalleryLoading] = useState(false);
@@ -272,6 +282,40 @@ export function Dashboard() {
       live = false;
     };
   }, [datasetView, activeProjectId, rows.length]);
+
+  useEffect(() => {
+    if (navSection !== "qa" || !activeProjectId) return;
+    let live = true;
+    setQaLoading(true);
+    void request(
+      `projects/${encodeURIComponent(activeProjectId)}/qa-queue`,
+      undefined,
+      { project: "" },
+    )
+      .then((res: QaQueueResponse) => {
+        if (live) setQaQueue(res);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (live) setQaLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [navSection, activeProjectId]);
+
+  const reloadQaQueue = () => {
+    if (!activeProjectId) return;
+    setQaLoading(true);
+    void request(
+      `projects/${encodeURIComponent(activeProjectId)}/qa-queue`,
+      undefined,
+      { project: "" },
+    )
+      .then((res: QaQueueResponse) => setQaQueue(res))
+      .catch(() => {})
+      .finally(() => setQaLoading(false));
+  };
 
   useEffect(() => {
     if (navSection !== "trash" || !activeProjectId) return;
@@ -833,6 +877,19 @@ export function Dashboard() {
               className="desk-tool-pill"
               title={
                 lang === "en"
+                  ? "View or edit Markdown annotation guidelines"
+                  : "Xem hoặc soạn hướng dẫn gán nhãn (Markdown)"
+              }
+              onClick={() => setGuidelinesOpen(true)}
+            >
+              <BookOpen size={13} aria-hidden="true" />
+              <span>{lang === "en" ? "Guidelines" : "Hướng dẫn"}</span>
+            </button>
+            <button
+              type="button"
+              className="desk-tool-pill"
+              title={
+                lang === "en"
                   ? "Edit project settings, classes, workflow or delete project"
                   : "Sửa tên, lớp nhãn, quy trình hoặc xóa dự án"
               }
@@ -954,6 +1011,16 @@ export function Dashboard() {
                 if (i >= 0 && i < rows.length - 1)
                   setAdminEditorKey(rows[i + 1].id);
               }}
+              filmstrip={rows.map((r) => ({
+                id: r.id,
+                state:
+                  r.finished.length >= requiredFinishes
+                    ? "done"
+                    : r.started
+                      ? "draft"
+                      : "todo",
+              }))}
+              onJump={(id) => setAdminEditorKey(id)}
               done={async () => {
                 notify(`Đã nộp mẫu ${adminEditorKey}.`);
                 const i = rows.findIndex((r) => r.id === adminEditorKey);
@@ -997,6 +1064,23 @@ export function Dashboard() {
               <FolderKanban size={15} aria-hidden="true" />
               <span>{lang === "en" ? "Projects" : "Dự án"}</span>
               <span className="admin-rail-badge">{projects.length}</span>
+            </button>
+            <button
+              type="button"
+              className={
+                "admin-rail-btn" + (navSection === "qa" ? " is-active" : "")
+              }
+              onClick={() => setNavSection("qa")}
+            >
+              <ShieldCheck size={15} aria-hidden="true" />
+              <span>{lang === "en" ? "QA Queue" : "Duyệt QA"}</span>
+              {qaQueue &&
+                qaQueue.counts.needs_rework + qaQueue.counts.open_comments >
+                  0 && (
+                  <span className="admin-rail-badge is-warn">
+                    {qaQueue.counts.needs_rework + qaQueue.counts.open_comments}
+                  </span>
+                )}
             </button>
             <button
               type="button"
@@ -1060,6 +1144,39 @@ export function Dashboard() {
                       setActiveProjectId(nextProj ? nextProj.id : "");
                     }
                     notify(`Đã chuyển "${proj.name}" vào Thùng rác.`);
+                  });
+                }}
+              />
+            ) : navSection === "qa" ? (
+              <QaReviewView
+                queue={qaQueue}
+                loading={qaLoading}
+                busy={busy}
+                onReload={reloadQaQueue}
+                onOpenSample={(sampleId) => {
+                  setAdminEditMode(false);
+                  setAdminEditorKey(sampleId);
+                }}
+                onApprove={(item) => {
+                  if (!activeProjectObj) return;
+                  void run(async () => {
+                    await request(
+                      `projects/${encodeURIComponent(activeProjectObj.id)}/qa-action/${encodeURIComponent(item.id)}`,
+                      { action: "approve", side: item.thumb_side },
+                    );
+                    notify(`Đã duyệt QA mẫu ${item.id}.`);
+                    reloadQaQueue();
+                  });
+                }}
+                onReturn={(item, reason) => {
+                  if (!activeProjectObj) return;
+                  void run(async () => {
+                    await request(
+                      `projects/${encodeURIComponent(activeProjectObj.id)}/qa-action/${encodeURIComponent(item.id)}`,
+                      { action: "return", reason, side: item.thumb_side },
+                    );
+                    notify(`Đã trả lại mẫu ${item.id} (${reason}).`);
+                    reloadQaQueue();
                   });
                 }}
               />
@@ -2190,6 +2307,20 @@ export function Dashboard() {
         onClose={() => setCmdOpen(false)}
         items={commandItems}
       />
+      {activeProjectObj && (
+        <GuidelinesDrawer
+          open={guidelinesOpen}
+          projectId={activeProjectObj.id}
+          projectName={activeProjectObj.name}
+          guidelines={activeProjectObj.schema?.guidelines || ""}
+          canEdit={true}
+          onClose={() => setGuidelinesOpen(false)}
+          onSaved={() => {
+            notify("Đã lưu hướng dẫn gán nhãn cho dự án.");
+            void refresh().catch(() => {});
+          }}
+        />
+      )}
       <CreateProjectModal
         open={createProjOpen}
         onClose={() => setCreateProjOpen(false)}

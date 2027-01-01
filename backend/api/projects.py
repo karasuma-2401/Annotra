@@ -22,6 +22,7 @@ from backend.domain.formats import (
     export_yolo_zip,
     parse_predictions_payload,
 )
+from backend.domain.iaa import compute_pair_iaa
 from backend.domain.schema import TEMPLATES, schema_class_names
 from backend.services.projects import samples_table
 from backend.services.workflow import current
@@ -48,6 +49,32 @@ class ProjectUpdate(BaseModel):
 
 class SampleDeleteBatch(BaseModel):
     keys: list[str] = Field(min_length=1, max_length=500)
+
+
+class GuidelinesUpdate(BaseModel):
+    guidelines: str = Field(default="", max_length=20000)
+
+
+class CommentCreate(BaseModel):
+    side: str = Field(default="real", max_length=32)
+    x: float | None = Field(default=None, ge=0.0, le=1.0)
+    y: float | None = Field(default=None, ge=0.0, le=1.0)
+    body: str = Field(min_length=1, max_length=1000)
+
+
+class CommentUpdate(BaseModel):
+    resolved: bool | None = None
+    body: str | None = Field(default=None, min_length=1, max_length=1000)
+
+
+class SampleTagsUpdate(BaseModel):
+    tags: list[str] = Field(default_factory=list, max_length=16)
+
+
+class QaActionRequest(BaseModel):
+    action: str = Field(pattern=r"^(approve|return)$")
+    reason: str = Field(default="", max_length=500)
+    side: str = Field(default="real", max_length=32)
 
 
 def register_projects(app, db, projects, auth, manager, jobs, events, audit, log_project):
@@ -189,6 +216,9 @@ def register_projects(app, db, projects, auth, manager, jobs, events, audit, log
                 .where(e.project == pid)
                 .order_by(e.rev.desc())
             ).all()
+            tag_info = projects.list_project_tags(conn, pid)
+            open_comments = projects.open_comment_counts(conn, pid)
+        by_sample_tags = tag_info["by_sample"]
         by_key_actor: dict[tuple[str, str], Any] = {}
         latest_any: dict[str, Any] = {}
         for r in latest_revs:
@@ -269,14 +299,283 @@ def register_projects(app, db, projects, auth, manager, jobs, events, audit, log
                     "labels": draft_data.get("labels", []),
                     "classes": classes_present,
                     "overlays": boxes[:40],
+                    "tags": by_sample_tags.get(key, []),
+                    "open_comments": open_comments.get(key, 0),
                 }
             )
         return {
             "project": pid,
             "workflow": pmeta.get("workflow", "two_step"),
             "schema": pmeta.get("schema"),
+            "tag_counts": tag_info["counts"],
             "cards": cards,
         }
+
+    # --- Wave 2: Project Guidelines, Pinned Comments, Sample Tags, QA Queue ---
+
+    @app.put("/api/projects/{project_id}/guidelines")
+    def update_project_guidelines(
+        project_id: str, body: GuidelinesUpdate, _=manager
+    ):
+        with db.begin() as conn:
+            res = projects.update_guidelines(conn, project_id, body.guidelines)
+            log_project(conn, project_id, "guidelines_update", {"len": len(res["guidelines"])})
+        return res
+
+    def _assert_sample_access(conn, project_id: str, key: str, u: str):
+        pid, pmeta, pitems = projects.resolve(conn, project_id)
+        if key not in pitems:
+            raise HTTPException(404, "Không tìm thấy mẫu")
+        if u != "admin":
+            j = jobs.c
+            assigned_row = conn.execute(
+                sa.select(j.a, j.b).where(j.project == pid, j.key == key)
+            ).first()
+            if not assigned_row or u not in (assigned_row.a, assigned_row.b):
+                raise HTTPException(403, "Không có quyền truy cập mẫu này")
+        return pid, pmeta, pitems[key]
+
+    @app.get("/api/projects/{project_id}/samples/{key}/comments")
+    def get_sample_comments(project_id: str, key: str, u=auth):
+        with db.connect() as conn:
+            pid, _, _ = _assert_sample_access(conn, project_id, key, u)
+            return projects.list_comments(conn, pid, key)
+
+    @app.post("/api/projects/{project_id}/samples/{key}/comments")
+    def create_sample_comment(
+        project_id: str, key: str, body: CommentCreate, u=auth
+    ):
+        with db.begin() as conn:
+            pid, _, _ = _assert_sample_access(conn, project_id, key, u)
+            return projects.add_comment(
+                conn,
+                pid,
+                key,
+                author=u,
+                body=body.body,
+                side=body.side,
+                x=body.x,
+                y=body.y,
+            )
+
+    @app.patch("/api/projects/{project_id}/comments/{comment_id}")
+    def patch_sample_comment(
+        project_id: str, comment_id: str, body: CommentUpdate, u=auth
+    ):
+        with db.begin() as conn:
+            pid, _, _ = projects.resolve(conn, project_id)
+            return projects.update_comment(
+                conn,
+                pid,
+                comment_id,
+                actor=u,
+                is_admin=(u == "admin"),
+                resolved=body.resolved,
+                body=body.body,
+            )
+
+    @app.delete("/api/projects/{project_id}/comments/{comment_id}")
+    def remove_sample_comment(project_id: str, comment_id: str, u=auth):
+        with db.begin() as conn:
+            pid, _, _ = projects.resolve(conn, project_id)
+            return projects.delete_comment(
+                conn, pid, comment_id, actor=u, is_admin=(u == "admin")
+            )
+
+    @app.get("/api/projects/{project_id}/tags")
+    def list_project_tags_route(project_id: str, _=auth):
+        with db.connect() as conn:
+            pid, _, _ = projects.resolve(conn, project_id)
+            return projects.list_project_tags(conn, pid)
+
+    @app.put("/api/projects/{project_id}/samples/{key}/tags")
+    def update_sample_tags_route(
+        project_id: str, key: str, body: SampleTagsUpdate, u=auth
+    ):
+        with db.begin() as conn:
+            pid, _, _ = _assert_sample_access(conn, project_id, key, u)
+            tags = projects.set_sample_tags(conn, pid, key, body.tags, u)
+            return {"project": pid, "key": key, "tags": tags}
+
+    @app.get("/api/projects/{project_id}/qa-queue")
+    def get_qa_queue(project_id: str, _=manager):
+        with db.connect() as conn:
+            pid, pmeta, pitems = projects.resolve(conn, project_id)
+            e, j = events.c, jobs.c
+            assigned = {
+                r.key: r
+                for r in conn.execute(sa.select(jobs).where(j.project == pid))
+            }
+            latest_revs = conn.execute(
+                sa.select(e.key, e.actor, e.rev, e.final, e.at, e.data)
+                .where(e.project == pid)
+                .order_by(e.rev.desc())
+            ).all()
+            tag_info = projects.list_project_tags(conn, pid)
+            open_comments = projects.open_comment_counts(conn, pid)
+
+        by_key_actor: dict[tuple[str, str], Any] = {}
+        latest_any: dict[str, Any] = {}
+        for r in latest_revs:
+            if (r.key, r.actor) not in by_key_actor:
+                by_key_actor[(r.key, r.actor)] = r
+            if r.key not in latest_any:
+                latest_any[r.key] = r
+
+        workflow = pmeta.get("workflow", "two_step")
+        supports_iaa = workflow == "consensus"
+        single_step = workflow == "single"
+        by_sample_tags = tag_info["by_sample"]
+
+        items = []
+        counts = {
+            "total": 0,
+            "pending_review": 0,
+            "open_comments": 0,
+            "low_iaa": 0,
+            "approved": 0,
+            "needs_rework": 0,
+        }
+        for key, it in pitems.items():
+            job = assigned.get(key)
+            a, b = (job.a, job.b) if job else ("", "")
+            ra = by_key_actor.get((key, a)) if a else None
+            rb = by_key_actor.get((key, b)) if b else None
+            r_best = (
+                rb
+                if (rb and rb.final)
+                else ra
+                if (ra and ra.final)
+                else rb or ra or latest_any.get(key)
+            )
+            finished = [
+                actor
+                for actor, rev in ((a, ra), (b, rb))
+                if actor and rev and rev.final
+            ]
+            req_done = 1 if single_step or not b else 2
+            stage = (
+                "done"
+                if (job and len(finished) >= req_done)
+                else "review"
+                if (job and not single_step and it["mode"] != "independent" and ra and ra.final)
+                else "draft"
+                if (job and (job.started or ra or rb))
+                else "todo"
+                if job
+                else "unassigned"
+            )
+            tags = by_sample_tags.get(key, [])
+            open_c = open_comments.get(key, 0)
+            iaa_score: float | None = None
+            if supports_iaa and ra and rb and ra.final and rb.final:
+                iaa_res = compute_pair_iaa(ra.data or {}, rb.data or {})
+                iaa_score = float(iaa_res["f1"])
+            imgs = it.get("images") or {}
+            thumb_side = "after" if "after" in imgs else next(iter(imgs), "real")
+            draft_data = r_best.data if r_best else {}
+            box_count = sum(
+                1
+                for bx in draft_data.get("boxes", [])
+                if bx.get("decision") != "rejected"
+            )
+            qa_state = (
+                "approved"
+                if "qa_approved" in tags
+                else "needs_rework"
+                if "needs_rework" in tags
+                else "pending_review"
+                if stage in ("review", "done")
+                else stage
+            )
+            counts["total"] += 1
+            if qa_state == "pending_review":
+                counts["pending_review"] += 1
+            if qa_state == "approved":
+                counts["approved"] += 1
+            if qa_state == "needs_rework":
+                counts["needs_rework"] += 1
+            if open_c > 0:
+                counts["open_comments"] += 1
+            if supports_iaa and iaa_score is not None and iaa_score < 0.7:
+                counts["low_iaa"] += 1
+
+            items.append(
+                {
+                    "id": key,
+                    "stage": stage,
+                    "qa_state": qa_state,
+                    "a": a,
+                    "b": b,
+                    "finished": finished,
+                    "box_count": box_count,
+                    "open_comments": open_c,
+                    "tags": tags,
+                    "iaa_score": iaa_score,
+                    "updated_at": r_best.at if r_best else None,
+                    "thumb_side": thumb_side,
+                }
+            )
+
+        # Prioritize needs_rework, open_comments, low_iaa, pending_review
+        def _sort_key(row: dict[str, Any]):
+            return (
+                0 if row["qa_state"] == "needs_rework" else 1,
+                0 if row["open_comments"] > 0 else 1,
+                0 if (row["iaa_score"] is not None and row["iaa_score"] < 0.7) else 1,
+                0 if row["qa_state"] == "pending_review" else 1,
+                row["id"],
+            )
+
+        items.sort(key=_sort_key)
+        return {
+            "project": pid,
+            "workflow": workflow,
+            "supports_iaa": supports_iaa,
+            "counts": counts,
+            "items": items,
+        }
+
+    @app.post("/api/projects/{project_id}/qa-action/{key}")
+    def run_qa_action(
+        project_id: str, key: str, body: QaActionRequest, _=manager
+    ):
+        with db.begin() as conn:
+            pid, _, pitems = projects.resolve(conn, project_id)
+            if key not in pitems:
+                raise HTTPException(404, "Không tìm thấy mẫu")
+            existing_tags = set(projects.get_sample_tags(conn, pid, key))
+            created_comment = None
+            if body.action == "approve":
+                existing_tags.discard("needs_rework")
+                existing_tags.add("qa_approved")
+                new_tags = projects.set_sample_tags(
+                    conn, pid, key, sorted(existing_tags), "admin"
+                )
+                log_project(conn, pid, "qa_approve", {"key": key})
+            else:
+                reason = body.reason.strip() or "Yêu cầu kiểm tra và gán lại nhãn"
+                existing_tags.discard("qa_approved")
+                existing_tags.add("needs_rework")
+                new_tags = projects.set_sample_tags(
+                    conn, pid, key, sorted(existing_tags), "admin"
+                )
+                created_comment = projects.add_comment(
+                    conn,
+                    pid,
+                    key,
+                    author="admin",
+                    body=f"[QA Return] {reason}",
+                    side=body.side,
+                )
+                log_project(conn, pid, "qa_return", {"key": key, "reason": reason})
+            return {
+                "project": pid,
+                "key": key,
+                "action": body.action,
+                "tags": new_tags,
+                "comment": created_comment,
+            }
 
     @app.post("/api/projects/{project_id}/upload")
     async def upload_dataset(

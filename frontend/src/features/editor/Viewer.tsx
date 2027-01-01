@@ -1,8 +1,18 @@
 import React, { useState, useRef, useEffect } from "react";
 
-import { Minimize2, Maximize2, Loader2, Check, Trash2 } from "lucide-react";
+import {
+  Minimize2,
+  Maximize2,
+  Loader2,
+  Check,
+  Trash2,
+  Lock,
+  Unlock,
+} from "lucide-react";
 
 import { useLocale } from "../../shared/i18n";
+
+import { type SampleComment } from "../projects/types";
 
 import { type BoxDiffKind } from "./reviewDiff";
 
@@ -83,6 +93,16 @@ type Props = {
   classColors?: Record<string, string>;
   disableDrawing?: boolean;
   grid: boolean;
+  crosshair?: boolean;
+  imageFilter?: string;
+  fillOpacity?: number;
+  lockedIds?: Set<string>;
+  onToggleLock?: (box: Box) => void;
+  comments?: SampleComment[];
+  pinMode?: boolean;
+  activeCommentId?: string;
+  onPlacePin?: (xNorm: number, yNorm: number) => void;
+  onSelectComment?: (commentId: string) => void;
   show: boolean;
   focus: boolean;
   expand: () => void;
@@ -129,6 +149,7 @@ export function Viewer(p: Props) {
   const [preview, setPreview] = useState<PreviewState | null>(null);
   const [polyDraft, setPolyDraft] = useState<[number, number][]>([]);
   const [cursorPt, setCursorPt] = useState<[number, number] | null>(null);
+  const [shiftSnap, setShiftSnap] = useState(false);
   const drag = useRef<DragState | null>(null);
 
   const drawShape: ShapeType = p.drawShape || "bbox";
@@ -192,7 +213,27 @@ export function Viewer(p: Props) {
     let kind = el.dataset.kind || "move";
     const vidx = el.dataset.vidx ? Number(el.dataset.vidx) : -1;
 
-    if (e.button === 1 || p.mode === "pan" || p.spacePan || e.shiftKey) {
+    // Pinned comment marker click
+    if (el.dataset.pinid) {
+      e.stopPropagation();
+      p.onSelectComment?.(el.dataset.pinid);
+      return;
+    }
+
+    // Comment Pin placement mode
+    if (p.pinMode && e.button === 0 && !p.spacePan) {
+      if (a >= 0 && a <= w && b >= 0 && b <= h && w > 0 && h > 0) {
+        p.onPlacePin?.(clip(a / w, 0, 1), clip(b / h, 0, 1));
+      }
+      return;
+    }
+
+    if (
+      e.button === 1 ||
+      p.mode === "pan" ||
+      p.spacePan ||
+      (e.shiftKey && kind !== "rotate")
+    ) {
       kind = "pan";
     } else if (p.disableDrawing) {
       kind = "pan";
@@ -238,21 +279,64 @@ export function Viewer(p: Props) {
     if (kind !== "pan") {
       p.pick(id);
       if (p.readonly) return;
+      if (id && p.lockedIds?.has(id)) return;
     }
 
     const targetBox = p.boxes.find((o) => o.id === id);
     const shape: ShapeType =
       kind === "draw" ? drawShape : (targetBox?.shape as ShapeType) || "bbox";
+
+    // Alt+Click on a polygon vertex deletes it (when > 3 vertices)
+    if (
+      kind === "vtx" &&
+      e.altKey &&
+      shape === "polygon" &&
+      targetBox &&
+      (targetBox.points?.length ?? 0) > 3 &&
+      vidx >= 0
+    ) {
+      const nextPts = (targetBox.points || []).filter((_, idx) => idx !== vidx);
+      commitShape(id, {
+        xy: boundsFromPoints(nextPts, w, h),
+        shape: "polygon",
+        points: nextPts,
+      });
+      return;
+    }
+
+    // Click/drag on polygon edge midpoint inserts a new vertex immediately
+    let initPts: [number, number][] = (targetBox?.points || []).map((pt) => [
+      pt[0],
+      pt[1],
+    ]);
+    let dragKind = kind;
+    let dragVidx = vidx;
+    if (kind === "ins" && shape === "polygon" && targetBox && vidx >= 0) {
+      const insPt: [number, number] = [clip(a, 0, w), clip(b, 0, h)];
+      initPts = [
+        ...initPts.slice(0, vidx + 1),
+        insPt,
+        ...initPts.slice(vidx + 1),
+      ];
+      dragKind = "vtx";
+      dragVidx = vidx + 1;
+      setPreview({
+        xy: boundsFromPoints(initPts, w, h),
+        shape: "polygon",
+        points: initPts,
+      });
+    }
+
     drag.current = {
       a,
       b,
       id,
-      kind,
+      kind: dragKind,
       shape,
       q: targetBox?.xy || [a, b, a, b],
-      pts: (targetBox?.points || []).map((pt) => [pt[0], pt[1]]),
+      pts: initPts,
       angle: targetBox?.angle || 0,
-      vidx,
+      vidx: dragVidx,
       client: [e.clientX, e.clientY],
       cam: p.cam,
     };
@@ -264,7 +348,7 @@ export function Viewer(p: Props) {
     const ci = clip(i, 0, w);
     const cj = clip(j, 0, h);
     setPos(ci + " × " + cj);
-    if (polyDraft.length) {
+    if (polyDraft.length || p.crosshair) {
       setCursorPt([ci, cj]);
     }
     const d = drag.current;
@@ -289,7 +373,8 @@ export function Viewer(p: Props) {
       let deg = (Math.atan2(j - cy, i - cx) * 180) / Math.PI + 90;
       if (deg > 180) deg -= 360;
       if (deg < -180) deg += 360;
-      deg = Math.round(deg);
+      deg = e.shiftKey ? Math.round(deg / 15) * 15 : Math.round(deg);
+      setShiftSnap(e.shiftKey);
       setPreview({ xy: d.q, shape: "obb", angle: deg });
       return;
     }
@@ -418,7 +503,11 @@ export function Viewer(p: Props) {
     };
   }
 
-  const effectiveMode = p.spacePan ? "pan" : p.mode;
+  const effectiveMode = p.spacePan ? "pan" : p.pinMode ? "pin" : p.mode;
+  const fillAlpha = clip((p.fillOpacity ?? 14) / 100, 0, 0.7);
+  const sideComments = (p.comments || []).filter(
+    (c) => c.side === p.name && c.x !== null && c.y !== null,
+  );
 
   return (
     <section
@@ -501,7 +590,56 @@ export function Viewer(p: Props) {
             );
           }}
         >
-          {p.url && <image href={p.url} width={w} height={h} />}
+          {p.url && (
+            <image
+              href={p.url}
+              width={w}
+              height={h}
+              style={p.imageFilter ? { filter: p.imageFilter } : undefined}
+            />
+          )}
+          {p.crosshair && cursorPt && (
+            <g pointerEvents="none" className="viewer-crosshair">
+              <line
+                x1={cursorPt[0]}
+                y1={0}
+                x2={cursorPt[0]}
+                y2={h}
+                stroke="rgba(255, 255, 255, 0.85)"
+                strokeWidth={1.1 * s}
+                strokeDasharray={4 * s}
+              />
+              <line
+                x1={0}
+                y1={cursorPt[1]}
+                x2={w}
+                y2={cursorPt[1]}
+                stroke="rgba(255, 255, 255, 0.85)"
+                strokeWidth={1.1 * s}
+                strokeDasharray={4 * s}
+              />
+              <line
+                x1={cursorPt[0]}
+                y1={0}
+                x2={cursorPt[0]}
+                y2={h}
+                stroke="rgba(15, 23, 42, 0.55)"
+                strokeWidth={1.1 * s}
+                strokeDasharray={4 * s}
+                strokeDashoffset={4 * s}
+              />
+              <line
+                x1={0}
+                y1={cursorPt[1]}
+                x2={w}
+                y2={cursorPt[1]}
+                stroke="rgba(15, 23, 42, 0.55)"
+                strokeWidth={1.1 * s}
+                strokeDasharray={4 * s}
+                strokeDashoffset={4 * s}
+              />
+            </g>
+          )}
           {p.grid &&
             [1, 2].map((n) => (
               <path
@@ -677,7 +815,9 @@ export function Viewer(p: Props) {
                       data-id={o.id}
                       points={polyStr}
                       fill={color}
-                      fillOpacity={active ? 0.2 : 0.1}
+                      fillOpacity={
+                        active ? Math.min(0.65, fillAlpha + 0.08) : fillAlpha
+                      }
                       stroke={color}
                       strokeWidth={(active ? 2.2 : 1.6) * s}
                       strokeDasharray={
@@ -701,6 +841,31 @@ export function Viewer(p: Props) {
                     </g>
                     {active &&
                       !p.readonly &&
+                      !p.lockedIds?.has(o.id) &&
+                      pts.map((pt, vIdx) => {
+                        const nxt = pts[(vIdx + 1) % pts.length];
+                        const mx = (pt[0] + nxt[0]) / 2;
+                        const my = (pt[1] + nxt[1]) / 2;
+                        return (
+                          <circle
+                            key={"ins-" + vIdx}
+                            data-id={o.id}
+                            data-kind="ins"
+                            data-vidx={vIdx}
+                            cx={mx}
+                            cy={my}
+                            r={3.4 * s}
+                            fill={color}
+                            fillOpacity={0.7}
+                            stroke="#ffffff"
+                            strokeWidth={1.1 * s}
+                            style={{ cursor: "copy" }}
+                          />
+                        );
+                      })}
+                    {active &&
+                      !p.readonly &&
+                      !p.lockedIds?.has(o.id) &&
                       pts.map((pt, vIdx) => (
                         <circle
                           key={vIdx}
@@ -767,7 +932,9 @@ export function Viewer(p: Props) {
                       width={c - a}
                       height={d - b}
                       fill={color}
-                      fillOpacity={active ? 0.14 : 0.02}
+                      fillOpacity={
+                        active ? fillAlpha : Math.max(0.02, fillAlpha * 0.45)
+                      }
                       stroke={color}
                       strokeWidth={(active ? 2.2 : 1.6) * s}
                       strokeDasharray={
@@ -776,6 +943,7 @@ export function Viewer(p: Props) {
                     />
                     {active &&
                       !p.readonly &&
+                      !p.lockedIds?.has(o.id) &&
                       ["lt", "rt", "lb", "rb"].map((k) => (
                         <rect
                           key={k}
@@ -796,30 +964,56 @@ export function Viewer(p: Props) {
                           }}
                         />
                       ))}
-                    {isObb && active && !p.readonly && (
-                      <>
-                        <line
-                          pointerEvents="none"
-                          x1={cx}
-                          y1={b}
-                          x2={cx}
-                          y2={b - 20 * s}
-                          stroke={color}
-                          strokeWidth={1.6 * s}
-                        />
-                        <circle
-                          data-id={o.id}
-                          data-kind="rotate"
-                          cx={cx}
-                          cy={b - 22 * s}
-                          r={5.5 * s}
-                          fill={color}
-                          stroke="#0d0f12"
-                          strokeWidth={1.4 * s}
-                          style={{ cursor: "grab" }}
-                        />
-                      </>
-                    )}
+                    {isObb &&
+                      active &&
+                      !p.readonly &&
+                      !p.lockedIds?.has(o.id) && (
+                        <>
+                          <line
+                            pointerEvents="none"
+                            x1={cx}
+                            y1={b}
+                            x2={cx}
+                            y2={b - 20 * s}
+                            stroke={color}
+                            strokeWidth={1.6 * s}
+                          />
+                          <circle
+                            data-id={o.id}
+                            data-kind="rotate"
+                            cx={cx}
+                            cy={b - 22 * s}
+                            r={5.5 * s}
+                            fill={color}
+                            stroke="#0d0f12"
+                            strokeWidth={1.4 * s}
+                            style={{ cursor: "grab" }}
+                          />
+                          {isDraggingThis &&
+                            drag.current?.kind === "rotate" && (
+                              <g
+                                pointerEvents="none"
+                                transform={`translate(${cx + 10 * s},${b - 32 * s}) scale(${s})`}
+                              >
+                                <rect
+                                  width={shiftSnap ? 66 : 36}
+                                  height="17"
+                                  rx="3"
+                                  fill="#0f172a"
+                                />
+                                <text
+                                  x="5"
+                                  y="12"
+                                  fontSize="10"
+                                  fontWeight="700"
+                                  fill="#ffffff"
+                                >
+                                  {angle}°{shiftSnap ? " 15°" : ""}
+                                </text>
+                              </g>
+                            )}
+                        </>
+                      )}
                   </g>
                   <g
                     pointerEvents="none"
@@ -892,6 +1086,42 @@ export function Viewer(p: Props) {
               ))}
             </g>
           )}
+
+          {/* Pinned Comment Markers */}
+          {sideComments.map((cm, idx) => {
+            const px = (cm.x ?? 0) * w;
+            const py = (cm.y ?? 0) * h;
+            const isSel = cm.id === p.activeCommentId;
+            const fill = cm.resolved ? "#16a34a" : "#f59e0b";
+            return (
+              <g
+                key={cm.id}
+                transform={`translate(${px},${py}) scale(${s})`}
+                style={{ cursor: "pointer" }}
+              >
+                <circle
+                  data-pinid={cm.id}
+                  cx="0"
+                  cy="0"
+                  r={isSel ? 12 : 10}
+                  fill={fill}
+                  stroke="#ffffff"
+                  strokeWidth={isSel ? 2.5 : 1.8}
+                />
+                <text
+                  data-pinid={cm.id}
+                  x="0"
+                  y="3.8"
+                  textAnchor="middle"
+                  fontSize="10"
+                  fontWeight="700"
+                  fill="#0d0f12"
+                >
+                  {idx + 1}
+                </text>
+              </g>
+            );
+          })}
         </svg>
 
         {selectedBox && quickBarStyle && (
@@ -932,7 +1162,32 @@ export function Viewer(p: Props) {
                   </span>
                 </button>
               )}
-            {p.onQuickRemove && (
+            {p.onToggleLock && (
+              <button
+                type="button"
+                className={
+                  "canvas-quick-btn" +
+                  (p.lockedIds?.has(selectedBox.id) ? " is-locked" : "")
+                }
+                title={
+                  p.lockedIds?.has(selectedBox.id)
+                    ? lang === "en"
+                      ? "Unlock object"
+                      : "Mở khóa đối tượng"
+                    : lang === "en"
+                      ? "Lock object"
+                      : "Khóa đối tượng chống xê dịch"
+                }
+                onClick={() => p.onToggleLock?.(selectedBox)}
+              >
+                {p.lockedIds?.has(selectedBox.id) ? (
+                  <Lock size={12} aria-hidden="true" />
+                ) : (
+                  <Unlock size={12} aria-hidden="true" />
+                )}
+              </button>
+            )}
+            {p.onQuickRemove && !p.lockedIds?.has(selectedBox.id) && (
               <button
                 type="button"
                 className="canvas-quick-btn is-danger"

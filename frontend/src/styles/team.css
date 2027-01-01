@@ -3210,3 +3210,237 @@
   background: var(--danger-soft);
   color: var(--danger-ink);
 }
+
+/* =========================================================
+   Wave 2 v3.0: QA Review Queue & Gallery Tag/Comment Badges
+   ========================================================= */
+.gal-comment-pill {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(245, 158, 11, 0.92);
+  color: #0d0f12;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.gal-tags-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 8px 0;
+}
+
+.gal-tag-chip {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-base, #f3f5f8);
+  color: var(--ink-2, #475467);
+}
+
+.qa-filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.qa-pill {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong, #c5cedb);
+  background: var(--bg-surface, #ffffff);
+  color: var(--ink-2, #475467);
+  font: inherit;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.qa-pill.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.qa-pill strong {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.qa-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.qa-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid var(--border, #dce2ea);
+  background: var(--bg-surface, #ffffff);
+}
+
+.qa-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.qa-row-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.qa-state-pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--bg-base, #f3f5f8);
+  color: var(--ink-2, #475467);
+}
+
+.qa-state-pill.is-approved {
+  background: rgba(22, 163, 74, 0.14);
+  color: #15803d;
+}
+
+.qa-state-pill.is-needs_rework {
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+}
+
+.qa-state-pill.is-pending_review {
+  background: rgba(217, 119, 6, 0.16);
+  color: #b45309;
+}
+
+.qa-meta-pill {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg-base, #f3f5f8);
+  color: var(--ink-2, #475467);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.qa-meta-pill.is-warn {
+  background: rgba(245, 158, 11, 0.16);
+  color: #92400e;
+}
+
+.qa-meta-pill.is-danger {
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+}
+
+.qa-meta-pill.is-ok {
+  background: rgba(22, 163, 74, 0.14);
+  color: #15803d;
+}
+
+.qa-row-sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--ink-3, #667085);
+}
+
+.qa-tag-list {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.qa-tag {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg-elevated, #f8fafc);
+  border: 1px solid var(--border, #dce2ea);
+  color: var(--ink-2, #475467);
+}
+
+.qa-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.qa-return-box {
+  margin-top: 6px;
+  padding: 10px;
+  border-radius: 6px;
+  border: 1px solid var(--danger-border);
+  background: var(--danger-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.qa-reason-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.qa-reason-chip {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--danger-border);
+  background: var(--bg-surface, #ffffff);
+  color: var(--danger-ink);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.qa-reason-chip:hover:not(:disabled) {
+  background: var(--danger, #dc2626);
+  color: #ffffff;
+}
+
+.qa-reason-input-row {
+  display: flex;
+  gap: 6px;
+}
+
+.qa-reason-input-row input {
+  flex: 1;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong, #c5cedb);
+  background: var(--bg-surface, #ffffff);
+  color: var(--ink, #111827);
+  font: inherit;
+  font-size: 12px;
+}

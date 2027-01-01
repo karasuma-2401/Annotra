@@ -1,5 +1,12 @@
 import { useEffect, useState } from "react";
-import { Eye, Trash2, Loader2, Tag, Image as ImageIcon } from "lucide-react";
+import {
+  Eye,
+  Trash2,
+  Loader2,
+  Tag,
+  Image as ImageIcon,
+  MessageSquare,
+} from "lucide-react";
 import { useLocale } from "../../shared/i18n";
 import { colors } from "../editor/Viewer";
 import { type GalleryCard, type ProjectSummary } from "./types";
@@ -136,6 +143,10 @@ export function DatasetGallery({
   onDeleteSample?: (card: GalleryCard) => void;
 }) {
   const { lang } = useLocale();
+  const [tagFilter, setTagFilter] = useState("");
+  const allTags = Array.from(
+    new Set(cards.flatMap((c) => c.tags || [])),
+  ).sort();
   const classColors = Object.fromEntries(
     (project.schema?.classes || []).map((c, i) => [
       c.name,
@@ -152,6 +163,7 @@ export function DatasetGallery({
   };
 
   const filtered = cards.filter((c) => {
+    if (tagFilter && !(c.tags || []).includes(tagFilter)) return false;
     if (!classFilter) return true;
     if (classFilter === "__empty__") {
       return c.box_count === 0 && c.labels.length === 0;
@@ -191,6 +203,22 @@ export function DatasetGallery({
             </option>
           ))}
         </select>
+        {allTags.length > 0 && (
+          <select
+            aria-label={lang === "en" ? "Filter by tag" : "Lọc theo thẻ mẫu"}
+            value={tagFilter}
+            onChange={(e) => setTagFilter(e.target.value)}
+          >
+            <option value="">
+              {lang === "en" ? "All tags" : "Tất cả thẻ (Tags)"}
+            </option>
+            {allTags.map((tg) => (
+              <option key={tg} value={tg}>
+                #{tg}
+              </option>
+            ))}
+          </select>
+        )}
         <span className="gal-count">
           {filtered.length}/{cards.length}{" "}
           {lang === "en" ? "samples" : "mẫu ảnh"}
@@ -240,7 +268,22 @@ export function DatasetGallery({
                       ? `${card.labels.length} nhãn`
                       : `${card.box_count} khung`}
                   </span>
+                  {(card.open_comments ?? 0) > 0 && (
+                    <span className="gal-comment-pill" title="Ghi chú đang mở">
+                      <MessageSquare size={10} aria-hidden="true" />
+                      {card.open_comments}
+                    </span>
+                  )}
                 </div>
+                {(card.tags?.length ?? 0) > 0 && (
+                  <div className="gal-tags-row">
+                    {card.tags!.slice(0, 3).map((tg) => (
+                      <span key={tg} className="gal-tag-chip">
+                        #{tg}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 <div className="gal-card-foot">
                   <label
                     className="gal-check"
