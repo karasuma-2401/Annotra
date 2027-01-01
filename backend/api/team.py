@@ -158,15 +158,21 @@ def register(app, db, project, items, events, public_host=None, projects=None):
                 and req.headers.get("origin") not in allowed_origins
             ):
                 return JSONResponse({"detail": "Invalid origin"}, 403)
-        if req.method not in ("GET", "HEAD") and (
-            req.headers.get("x-studio") != "1"
-            or req.headers.get("sec-fetch-site", "same-origin") != "same-origin"
+        auth_header = req.headers.get("authorization", "")
+        is_bearer_pat = auth_header.startswith("Bearer atr_")
+        if (
+            not is_bearer_pat
+            and req.method not in ("GET", "HEAD")
+            and (
+                req.headers.get("x-studio") != "1"
+                or req.headers.get("sec-fetch-site", "same-origin") != "same-origin"
+            )
         ):
             return JSONResponse({"detail": "Nguồn yêu cầu không hợp lệ"}, 403)
         response = await call_next(req)
         response.headers["Cache-Control"] = "no-store"
         response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; "
+            "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
             "frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'"
         )
         response.headers["X-Frame-Options"] = "DENY"
@@ -174,6 +180,21 @@ def register(app, db, project, items, events, public_host=None, projects=None):
         return response
 
     def identify(req: Request):
+        auth_header = req.headers.get("authorization", "")
+        if auth_header.startswith("Bearer atr_") and projects is not None:
+            raw_pat = auth_header[7:].strip()
+            with db.connect() as conn:
+                resolved = projects.resolve_api_token(conn, raw_pat)
+                if not resolved:
+                    return None
+                owner, scope = resolved
+                row = conn.execute(
+                    sa.select(m.name, m.role).where(m.name == owner, m.active)
+                ).first()
+                if not row:
+                    return None
+                req.state.pat_scope = scope
+                return row
         token = hashed(req.cookies.get("rp_session", ""))
         with db.connect() as conn:
             return conn.execute(
@@ -190,6 +211,11 @@ def register(app, db, project, items, events, public_host=None, projects=None):
         who = identify(req)
         if not who:
             raise HTTPException(401, "Phiên đã hết hạn")
+        pat_scope = getattr(req.state, "pat_scope", None)
+        if pat_scope == "read_only" and req.method not in ("GET", "HEAD"):
+            raise HTTPException(
+                403, "API Token chỉ có quyền đọc (read_only), không thể ghi dữ liệu."
+            )
         if req.headers.get("x-member", who.name) != who.name:
             raise HTTPException(403, "Tài khoản đã đổi, hãy tải lại")
         return who.name

@@ -29,6 +29,8 @@ import { GuidelinesDrawer } from "../projects/GuidelinesDrawer";
 
 import { QaReviewView } from "./QaReviewView";
 
+import { DataEngineView } from "./DataEngineView";
+
 import {
   type GalleryCard,
   type ProjectSummary,
@@ -65,6 +67,7 @@ import {
   UserMinus,
   ShieldCheck,
   BookOpen,
+  Activity,
   ChevronRight,
   Check,
   Copy,
@@ -148,7 +151,7 @@ export function Dashboard() {
   const { lang } = useLocale();
   const { toast, confirm: confirmDialog } = useProUi();
   const [navSection, setNavSection] = useState<
-    "workspace" | "projects" | "qa" | "trash"
+    "workspace" | "projects" | "qa" | "data" | "trash"
   >("workspace");
   const [qaQueue, setQaQueue] = useState<QaQueueResponse | null>(null);
   const [qaLoading, setQaLoading] = useState(false);
@@ -1085,6 +1088,16 @@ export function Dashboard() {
             <button
               type="button"
               className={
+                "admin-rail-btn" + (navSection === "data" ? " is-active" : "")
+              }
+              onClick={() => setNavSection("data")}
+            >
+              <Activity size={15} aria-hidden="true" />
+              <span>{lang === "en" ? "Data & ML" : "Dữ liệu & ML"}</span>
+            </button>
+            <button
+              type="button"
+              className={
                 "admin-rail-btn" + (navSection === "trash" ? " is-active" : "")
               }
               onClick={() => setNavSection("trash")}
@@ -1178,6 +1191,17 @@ export function Dashboard() {
                     notify(`Đã trả lại mẫu ${item.id} (${reason}).`);
                     reloadQaQueue();
                   });
+                }}
+              />
+            ) : navSection === "data" ? (
+              <DataEngineView
+                project={activeProjectObj}
+                onOpenSample={(sampleId) => {
+                  setAdminEditMode(false);
+                  setAdminEditorKey(sampleId);
+                }}
+                onProjectDataChanged={() => {
+                  void refresh().catch(() => {});
                 }}
               />
             ) : navSection === "trash" ? (

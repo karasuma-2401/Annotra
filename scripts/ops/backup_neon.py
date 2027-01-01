@@ -27,6 +27,8 @@ TABLES = {
     "studio_setting",
     "studio_comment",
     "studio_sample_tag",
+    "studio_snapshot",
+    "studio_api_token",
 }
 
 

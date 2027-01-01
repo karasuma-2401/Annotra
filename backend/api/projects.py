@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import base64
 import ipaddress
+import json
 import socket
+import time
 from typing import Any
 from urllib.parse import urlparse
 
@@ -15,6 +17,16 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from backend.domain.capabilities import CAPABILITY_MATRIX
+from backend.domain.data_engine import (
+    compute_dataset_health,
+    compute_error_analysis,
+    compute_group_split,
+    compute_image_quality,
+    export_split_zip,
+    local_sam_segment,
+    parse_coco_annotations,
+    parse_yolo_zip_annotations,
+)
 from backend.domain.formats import (
     export_coco,
     export_csv,
@@ -23,6 +35,7 @@ from backend.domain.formats import (
     parse_predictions_payload,
 )
 from backend.domain.iaa import compute_pair_iaa
+from backend.domain.model import Draft
 from backend.domain.schema import TEMPLATES, schema_class_names
 from backend.services.projects import samples_table
 from backend.services.workflow import current
@@ -75,6 +88,39 @@ class QaActionRequest(BaseModel):
     action: str = Field(pattern=r"^(approve|return)$")
     reason: str = Field(default="", max_length=500)
     side: str = Field(default="real", max_length=32)
+
+
+class SnapshotCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    notes: str = Field(default="", max_length=500)
+    train_ratio: float = Field(default=0.7, ge=0.0, le=1.0)
+    val_ratio: float = Field(default=0.2, ge=0.0, le=1.0)
+    test_ratio: float = Field(default=0.1, ge=0.0, le=1.0)
+    group_by: str = Field(default="none", pattern=r"^(none|prefix|folder)$")
+    seed: int = Field(default=42, ge=0, le=999999)
+
+
+class BatchPrelabelRequest(BaseModel):
+    keys: list[str] = Field(default_factory=list, max_length=50)
+    only_unlabeled: bool = True
+
+
+class SamSegmentRequest(BaseModel):
+    side: str = Field(default="real", max_length=32)
+    x: float = Field(ge=0.0, le=1.0)
+    y: float = Field(ge=0.0, le=1.0)
+    tolerance: int = Field(default=34, ge=8, le=100)
+
+
+class ErrorAnalysisRequest(BaseModel):
+    predictions: Any | None = None
+    iou_thresh: float = Field(default=0.5, ge=0.1, le=0.95)
+    conf_thresh: float = Field(default=0.25, ge=0.0, le=0.99)
+
+
+class ApiTokenCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    scope: str = Field(default="read_only", pattern=r"^(read_only|read_write)$")
 
 
 def register_projects(app, db, projects, auth, manager, jobs, events, audit, log_project):
@@ -785,3 +831,493 @@ def register_projects(app, db, projects, auth, manager, jobs, events, audit, log
                 .values(data=sample)
             )
         return {"sample_id": key, "boxes": len(props), "proposals": props}
+
+    # --- Wave 3: Data Engine & ML Pro Endpoints ---
+
+    def _latest_drafts_by_key(conn, pid: str) -> dict[str, dict[str, Any]]:
+        e = events.c
+        rows = conn.execute(
+            sa.select(e.key, e.final, e.rev, e.data)
+            .where(e.project == pid)
+            .order_by(e.final.desc(), e.rev.desc())
+        ).all()
+        drafts: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            if r.key not in drafts:
+                drafts[r.key] = r.data or {}
+        return drafts
+
+    def _read_sample_image_bytes(pmeta: dict[str, Any], sample: dict[str, Any], side: str) -> bytes | None:
+        info = (sample.get("images") or {}).get(side)
+        if not info:
+            return None
+        try:
+            if not pmeta.get("is_legacy", True):
+                return projects.store.image(info["sha256"])
+            if info.get("sha256") and hasattr(projects.store, "image"):
+                try:
+                    return projects.store.image(info["sha256"])
+                except Exception:
+                    pass
+            if info.get("file"):
+                from pathlib import Path
+                p = Path("private/fixture") / info["file"]
+                if p.is_file():
+                    return p.read_bytes()
+        except Exception:
+            return None
+        return None
+
+    @app.get("/api/projects/{project_id}/health")
+    def project_health(project_id: str, _=manager):
+        with db.connect() as conn:
+            pid, pmeta, pitems = projects.resolve(conn, project_id)
+            drafts_by_key = _latest_drafts_by_key(conn, pid)
+
+        quality_by_key: dict[str, dict[str, Any]] = {}
+        for key, it in pitems.items():
+            q = it.get("quality")
+            if not q:
+                imgs = it.get("images") or {}
+                side = "after" if "after" in imgs else next(iter(imgs), "real")
+                raw = _read_sample_image_bytes(pmeta, it, side)
+                if raw:
+                    try:
+                        q = compute_image_quality(raw)
+                    except Exception:
+                        q = None
+            if q:
+                quality_by_key[key] = q
+        return compute_dataset_health(pmeta, pitems, drafts_by_key, quality_by_key)
+
+    @app.get("/api/projects/{project_id}/export-split")
+    def export_project_split(
+        project_id: str,
+        format: str = Query(default="yolo"),
+        train: float = Query(default=0.7, ge=0.0, le=1.0),
+        val: float = Query(default=0.2, ge=0.0, le=1.0),
+        test: float = Query(default=0.1, ge=0.0, le=1.0),
+        group_by: str = Query(default="none"),
+        seed: int = Query(default=42, ge=0, le=999999),
+        _=manager,
+    ):
+        fmt = format.lower().strip()
+        if fmt not in ("yolo", "coco"):
+            raise HTTPException(422, "Định dạng chia tập hỗ trợ: yolo hoặc coco")
+        if group_by not in ("none", "prefix", "folder"):
+            raise HTTPException(422, "group_by phải là none, prefix hoặc folder")
+        with db.connect() as conn:
+            pid, pmeta, pitems = projects.resolve(conn, project_id)
+            drafts_by_key = _latest_drafts_by_key(conn, pid)
+        data = export_split_zip(
+            pmeta["name"],
+            pmeta["schema"],
+            pitems,
+            drafts_by_key,
+            fmt=fmt,
+            train_ratio=train,
+            val_ratio=val,
+            test_ratio=test,
+            group_by=group_by,
+            seed=seed,
+        )
+        safe_slug = "".join(
+            ch if ch.isalnum() or ch in "-_" else "_" for ch in pmeta["name"]
+        ).strip("_") or pid
+        return Response(
+            data,
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{safe_slug}_{fmt}_split.zip"'
+            },
+        )
+
+    @app.get("/api/projects/{project_id}/snapshots")
+    def list_project_snapshots(project_id: str, _=manager):
+        with db.connect() as conn:
+            pid, _, _ = projects.resolve(conn, project_id)
+            return projects.list_snapshots(conn, pid)
+
+    @app.post("/api/projects/{project_id}/snapshots")
+    def create_project_snapshot(
+        project_id: str, body: SnapshotCreate, u=auth, _=manager
+    ):
+        with db.begin() as conn:
+            pid, pmeta, pitems = projects.resolve(conn, project_id)
+            drafts_by_key = _latest_drafts_by_key(conn, pid)
+            tag_info = projects.list_project_tags(conn, pid)
+            splits = compute_group_split(
+                list(pitems.keys()),
+                train_ratio=body.train_ratio,
+                val_ratio=body.val_ratio,
+                test_ratio=body.test_ratio,
+                group_by=body.group_by,
+                seed=body.seed,
+            )
+            split_lookup = {
+                key: sname for sname, keys in splits.items() for key in keys
+            }
+            frozen_samples = []
+            total_boxes = 0
+            for key, it in pitems.items():
+                draft = drafts_by_key.get(key) or {}
+                active_boxes = [
+                    b
+                    for b in draft.get("boxes", [])
+                    if b.get("decision") != "rejected" and b.get("valid") != "false"
+                ]
+                total_boxes += len(active_boxes)
+                frozen_samples.append(
+                    {
+                        "id": key,
+                        "split": split_lookup.get(key, "train"),
+                        "images": {
+                            side: {
+                                "sha256": info.get("sha256", ""),
+                                "size": info.get("size", [1, 1]),
+                                "filename": info.get("filename", f"{key}_{side}.png"),
+                            }
+                            for side, info in (it.get("images") or {}).items()
+                        },
+                        "boxes": active_boxes,
+                        "labels": draft.get("labels", []),
+                        "tags": tag_info["by_sample"].get(key, []),
+                    }
+                )
+            split_config = {
+                "train_ratio": body.train_ratio,
+                "val_ratio": body.val_ratio,
+                "test_ratio": body.test_ratio,
+                "group_by": body.group_by,
+                "seed": body.seed,
+                "counts": {k: len(v) for k, v in splits.items()},
+            }
+            manifest = {
+                "project": pid,
+                "project_name": pmeta["name"],
+                "schema": pmeta["schema"],
+                "split_config": split_config,
+                "samples": frozen_samples,
+            }
+            snap = projects.create_snapshot(
+                conn,
+                pid,
+                name=body.name,
+                notes=body.notes,
+                created_by=u,
+                split_config=split_config,
+                manifest=manifest,
+                sample_count=len(frozen_samples),
+                box_count=total_boxes,
+            )
+            log_project(conn, pid, "snapshot_create", {"id": snap["id"], "name": snap["name"]})
+        return snap
+
+    @app.get("/api/projects/{project_id}/snapshots/{snap_id}/export")
+    def export_project_snapshot(
+        project_id: str,
+        snap_id: str,
+        format: str = Query(default="json"),
+        _=manager,
+    ):
+        fmt = format.lower().strip()
+        if fmt not in ("json", "yolo", "coco"):
+            raise HTTPException(422, "Định dạng snapshot hỗ trợ: json, yolo, coco")
+        with db.connect() as conn:
+            pid, _, _ = projects.resolve(conn, project_id)
+            snap = projects.get_snapshot(conn, pid, snap_id)
+
+        manifest = snap["manifest"]
+        safe_slug = "".join(
+            ch if ch.isalnum() or ch in "-_" else "_" for ch in snap["name"]
+        ).strip("_") or snap_id
+
+        if fmt == "json":
+            return Response(
+                json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"),
+                media_type="application/json",
+                headers={
+                    "Content-Disposition": f'attachment; filename="{safe_slug}_manifest.json"'
+                },
+            )
+
+        # Reconstruct pitems & drafts from immutable snapshot manifest
+        snap_items = {
+            s["id"]: {"id": s["id"], "images": s["images"]}
+            for s in manifest.get("samples", [])
+        }
+        snap_drafts = {
+            s["id"]: {"boxes": s.get("boxes", []), "labels": s.get("labels", [])}
+            for s in manifest.get("samples", [])
+        }
+        sc = manifest.get("split_config") or {}
+        data = export_split_zip(
+            snap["name"],
+            manifest["schema"],
+            snap_items,
+            snap_drafts,
+            fmt=fmt,
+            train_ratio=float(sc.get("train_ratio", 0.7)),
+            val_ratio=float(sc.get("val_ratio", 0.2)),
+            test_ratio=float(sc.get("test_ratio", 0.1)),
+            group_by=str(sc.get("group_by", "none")),
+            seed=int(sc.get("seed", 42)),
+        )
+        return Response(
+            data,
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{safe_slug}_{fmt}.zip"'
+            },
+        )
+
+    @app.delete("/api/projects/{project_id}/snapshots/{snap_id}")
+    def delete_project_snapshot(project_id: str, snap_id: str, _=manager):
+        with db.begin() as conn:
+            pid, _, _ = projects.resolve(conn, project_id)
+            res = projects.delete_snapshot(conn, pid, snap_id)
+            log_project(conn, pid, "snapshot_delete", {"id": snap_id})
+        return res
+
+    @app.post("/api/projects/{project_id}/import-annotations")
+    async def import_existing_annotations(
+        project_id: str,
+        file: UploadFile = File(...),
+        _=manager,
+    ):
+        raw = await file.read()
+        fname = (file.filename or "").lower()
+        with db.begin() as conn:
+            pid, pmeta, pitems = projects.resolve(conn, project_id)
+            try:
+                if fname.endswith(".zip"):
+                    grouped = parse_yolo_zip_annotations(raw, pitems, pmeta["schema"])
+                else:
+                    parsed_json = json.loads(raw.decode("utf-8"))
+                    grouped = parse_coco_annotations(parsed_json, pitems, pmeta["schema"])
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from None
+            except Exception as exc:
+                raise HTTPException(422, f"Không thể đọc tệp nhãn: {exc}") from None
+
+            e, j = events.c, jobs.c
+            updated_samples = 0
+            total_boxes = 0
+            now = time.time()
+            for key, boxes in grouped.items():
+                if not boxes:
+                    continue
+                if not conn.scalar(
+                    sa.select(j.key).where(j.project == pid, j.key == key)
+                ):
+                    conn.execute(
+                        jobs.insert().values(
+                            project=pid,
+                            key=key,
+                            a="admin",
+                            b="",
+                            started=True,
+                            version=1,
+                        )
+                    )
+                prev_rev = conn.scalar(
+                    sa.select(sa.func.max(e.rev)).where(
+                        e.project == pid, e.key == key, e.actor == "admin"
+                    )
+                ) or 0
+                draft_obj = Draft(boxes=boxes).model_dump(mode="json")
+                conn.execute(
+                    events.insert().values(
+                        project=pid,
+                        key=key,
+                        actor="admin",
+                        rev=int(prev_rev) + 1,
+                        at=now,
+                        data=draft_obj,
+                        final=False,
+                    )
+                )
+                updated_samples += 1
+                total_boxes += len(boxes)
+            log_project(
+                conn,
+                pid,
+                "annotations_import",
+                {"file": fname, "samples": updated_samples, "boxes": total_boxes},
+            )
+        return {
+            "imported_samples": updated_samples,
+            "imported_boxes": total_boxes,
+            "keys": sorted(grouped.keys()),
+        }
+
+    @app.post("/api/projects/{project_id}/batch-prelabel")
+    def batch_prelabel_samples(
+        project_id: str, body: BatchPrelabelRequest, _=manager
+    ):
+        with db.connect() as conn:
+            pid, pmeta, pitems = projects.resolve(conn, project_id)
+            if pmeta.get("is_legacy"):
+                raise HTTPException(409, "Dự án mặc định không hỗ trợ chạy AI gán hàng loạt.")
+            url = (pmeta["schema"].get("ml_webhook_url") or "").strip()
+            if not url:
+                raise HTTPException(
+                    422,
+                    "Dự án chưa cấu hình ML Webhook URL. Hãy nhập URL model trong Cài đặt / Xuất & AI trước.",
+                )
+            safe_url = _validate_webhook_url(url)
+            drafts_by_key = _latest_drafts_by_key(conn, pid)
+
+            target_keys = body.keys or list(pitems.keys())
+            if body.only_unlabeled and not body.keys:
+                target_keys = [
+                    k
+                    for k in target_keys
+                    if not (drafts_by_key.get(k) or {}).get("boxes")
+                ]
+            target_keys = [k for k in target_keys if k in pitems][:50]
+
+            requests_payloads = []
+            for key in target_keys:
+                sample = pitems[key]
+                encoded = {
+                    side: base64.b64encode(projects.store.image(info["sha256"])).decode("ascii")
+                    for side, info in sample["images"].items()
+                }
+                requests_payloads.append(
+                    (
+                        key,
+                        {
+                            "project_id": pid,
+                            "sample_id": key,
+                            "task_type": pmeta["schema"].get("task_type", "detection"),
+                            "classes": schema_class_names(pmeta["schema"]),
+                            "images_base64": encoded,
+                        },
+                    )
+                )
+
+        succeeded: list[dict[str, Any]] = []
+        failed: list[dict[str, str]] = []
+        results_by_key: dict[str, list[dict[str, Any]]] = {}
+
+        for key, req_body in requests_payloads:
+            try:
+                resp = httpx.post(safe_url, json=req_body, timeout=20.0)
+                resp.raise_for_status()
+                raw_preds = resp.json()
+                preds_list = (
+                    raw_preds
+                    if isinstance(raw_preds, list)
+                    else raw_preds.get("predictions", [])
+                )
+                results_by_key[key] = [
+                    dict(r, sample_id=key) for r in preds_list if isinstance(r, dict)
+                ]
+            except Exception as exc:
+                failed.append({"id": key, "error": str(exc)})
+
+        if results_by_key:
+            with db.begin() as conn:
+                pid, pmeta, pitems = projects.resolve(conn, project_id)
+                valid_classes = set(schema_class_names(pmeta["schema"]))
+                s = samples_table.c
+                for key, tagged in results_by_key.items():
+                    grouped = parse_predictions_payload(tagged, pitems, valid_classes)
+                    props = grouped.get(key, [])
+                    sample = dict(pitems[key])
+                    sample["proposals"] = props
+                    sample["mode"] = "assisted"
+                    sample["method"] = (
+                        "pair" if pmeta["schema"].get("image_layout") == "pair" else "after_only"
+                    )
+                    sample["run"] = "batch-ml-webhook"
+                    conn.execute(
+                        samples_table.update()
+                        .where(s.project == pid, s.key == key)
+                        .values(data=sample)
+                    )
+                    succeeded.append({"id": key, "boxes": len(props)})
+                log_project(
+                    conn,
+                    pid,
+                    "batch_prelabel",
+                    {"succeeded": len(succeeded), "failed": len(failed)},
+                )
+
+        return {
+            "processed": len(target_keys),
+            "succeeded": succeeded,
+            "failed": failed,
+        }
+
+    @app.post("/api/projects/{project_id}/sam-segment/{key}")
+    def sam_interactive_segment(
+        project_id: str, key: str, body: SamSegmentRequest, u=auth
+    ):
+        with db.connect() as conn:
+            pid, pmeta, sample = _assert_sample_access(conn, project_id, key, u)
+            raw = _read_sample_image_bytes(pmeta, sample, body.side)
+            if not raw:
+                raise HTTPException(404, "Không tìm thấy tệp ảnh để phân đoạn")
+            w, h = sample["images"][body.side]["size"]
+
+        # Local color-similarity region grow + contour tracing (dense polygon ready for RDP slider)
+        points = local_sam_segment(raw, body.x, body.y, color_tol=body.tolerance)
+        return {
+            "sample_id": key,
+            "side": body.side,
+            "size": [w, h],
+            "points": points,
+            "raw_vertices": len(points),
+            "engine": "local-contour",
+        }
+
+    @app.post("/api/projects/{project_id}/error-analysis")
+    def run_error_analysis(
+        project_id: str, body: ErrorAnalysisRequest, _=manager
+    ):
+        with db.connect() as conn:
+            pid, pmeta, pitems = projects.resolve(conn, project_id)
+            drafts_by_key = _latest_drafts_by_key(conn, pid)
+
+        valid_classes = set(schema_class_names(pmeta["schema"]))
+        if body.predictions is not None:
+            try:
+                pred_by_key = parse_predictions_payload(
+                    body.predictions, pitems, valid_classes
+                )
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from None
+        else:
+            pred_by_key = {
+                key: list(it.get("proposals") or [])
+                for key, it in pitems.items()
+                if it.get("proposals")
+            }
+
+        return compute_error_analysis(
+            pitems,
+            drafts_by_key,
+            pred_by_key,
+            iou_thresh=body.iou_thresh,
+            conf_thresh=body.conf_thresh,
+        )
+
+    @app.get("/api/tokens")
+    def list_my_api_tokens(u=auth):
+        with db.connect() as conn:
+            return projects.list_api_tokens(conn, u)
+
+    @app.post("/api/tokens")
+    def create_my_api_token(body: ApiTokenCreate, u=auth):
+        with db.begin() as conn:
+            created = projects.create_api_token(conn, u, body.name, body.scope)
+        return created
+
+    @app.delete("/api/tokens/{token_id}")
+    def revoke_my_api_token(token_id: str, u=auth):
+        with db.begin() as conn:
+            return projects.delete_api_token(
+                conn, token_id, u, is_admin=(u == "admin")
+            )

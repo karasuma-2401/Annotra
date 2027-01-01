@@ -23,6 +23,8 @@ import { PairCompareView, type PairViewMode } from "./PairCompareView";
 
 import { copyBoxesToClipboard, pasteBoxesFromClipboard } from "./clipboard";
 
+import { simplifyClosedPolygon } from "./rdp";
+
 import { CommentsTagsPane } from "./CommentsTagsPane";
 
 import { GuidelinesDrawer } from "../projects/GuidelinesDrawer";
@@ -100,6 +102,7 @@ import {
   MapPin,
   Film,
   Scan,
+  Wand2,
 } from "lucide-react";
 
 import { Tool } from "../../shared/Tool";
@@ -183,6 +186,13 @@ export function Editor(p: Props) {
     y: number;
   } | null>(null);
   const [activeCommentId, setActiveCommentId] = useState("");
+  const [samMode, setSamMode] = useState(false);
+  const [samBusy, setSamBusy] = useState(false);
+  const [samDraft, setSamDraft] = useState<{
+    side: string;
+    rawPoints: [number, number][];
+  } | null>(null);
+  const [samTolerance, setSamTolerance] = useState(3.5);
   const [sync, Y] = useState(true);
   const [focus, Z] = useState("");
   const [cam, V] = useState<Record<string, typeof base>>({});
@@ -1020,6 +1030,54 @@ export function Editor(p: Props) {
     setSampleTags(res.tags);
   }
 
+  async function handleSamClick(side: string, xNorm: number, yNorm: number) {
+    if (samBusy || frozen) return;
+    setSamBusy(true);
+    try {
+      const res: { points: [number, number][] } = await request(
+        `projects/${encodeURIComponent(p.project)}/sam-segment/${encodeURIComponent(p.current)}`,
+        { side, x: xNorm, y: yNorm, tolerance: 34 },
+      );
+      if (Array.isArray(res.points) && res.points.length >= 3) {
+        setSamDraft({ side, rawPoints: res.points });
+      }
+    } catch (err) {
+      toast((err as Error).message || "Lỗi tách biên SAM", "error");
+    } finally {
+      setSamBusy(false);
+    }
+  }
+
+  const samSimplified = useMemo(
+    () =>
+      samDraft ? simplifyClosedPolygon(samDraft.rawPoints, samTolerance) : null,
+    [samDraft, samTolerance],
+  );
+
+  function commitSamPolygon() {
+    if (!samDraft || !samSimplified || samSimplified.length < 3 || !t) return;
+    const size = t.sizes[samDraft.side] || [1, 1];
+    const xs = samSimplified.map((pt) => pt[0]);
+    const ys = samSimplified.map((pt) => pt[1]);
+    const xy = [
+      clip(Math.min(...xs), 0, size[0]),
+      clip(Math.min(...ys), 0, size[1]),
+      clip(Math.max(...xs), 0, size[0]),
+      clip(Math.max(...ys), 0, size[1]),
+    ];
+    editShape(samDraft.side, "", {
+      xy,
+      shape: "polygon",
+      points: samSimplified,
+    });
+    setSamDraft(null);
+    setSamMode(false);
+    toast(
+      `Đã chốt đa giác SAM (${samSimplified.length} đỉnh sau rút gọn RDP).`,
+      "ok",
+    );
+  }
+
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (
@@ -1083,9 +1141,16 @@ export function Editor(p: Props) {
         return;
       }
       if (k === "m") {
+        setSamMode(false);
         setPinMode((v) => !v);
         if (!p.right) p.inspector();
         setInspTab("comments");
+        return;
+      }
+      if (k === "s" && !isClassification && !frozen) {
+        setPinMode(false);
+        setSamMode((v) => !v);
+        H(true);
         return;
       }
       if (k === "d") {
@@ -1094,18 +1159,24 @@ export function Editor(p: Props) {
       }
       if (k === "b") {
         setPinMode(false);
+        setSamMode(false);
         modeSet("draw");
         H(true);
       }
       if (k === "v") {
         setPinMode(false);
+        setSamMode(false);
         modeSet("select");
       }
       if (k === "g") G(!grid);
       if (k === "h") H(!show);
       if (k === "escape") {
         if (helpOpen) return;
-        if (pinMode) {
+        if (samDraft) {
+          setSamDraft(null);
+        } else if (samMode) {
+          setSamMode(false);
+        } else if (pinMode) {
           setPinMode(false);
           setPendingPin(null);
         } else if (focus || sel || mode !== "select") {
@@ -2076,9 +2147,26 @@ export function Editor(p: Props) {
                       }
                       shortcut="M"
                       click={() => {
+                        setSamMode(false);
                         setPinMode((v) => !v);
                         if (!p.right) p.inspector();
                         setInspTab("comments");
+                      }}
+                    />
+                    <Tool
+                      icon={<Wand2 />}
+                      active={samMode}
+                      disabled={frozen}
+                      label={
+                        lang === "en"
+                          ? "Smart SAM Click-to-Polygon + RDP"
+                          : "Tách biên thông minh SAM + Rút gọn RDP"
+                      }
+                      shortcut="S"
+                      click={() => {
+                        setPinMode(false);
+                        setSamMode((v) => !v);
+                        H(true);
                       }}
                     />
                   </>
@@ -2229,6 +2317,11 @@ export function Editor(p: Props) {
                       if (!p.right) p.inspector();
                       setInspTab("comments");
                     }}
+                    samMode={samMode}
+                    samPreview={samDraft?.side === side ? samSimplified : null}
+                    onSamClick={(xNorm, yNorm) =>
+                      void handleSamClick(side, xNorm, yNorm)
+                    }
                     show={show}
                     focus={!!focus}
                     expand={() => Z(focus ? "" : side)}
@@ -2364,6 +2457,46 @@ export function Editor(p: Props) {
                 </>
               )}
             </div>
+          </div>
+        )}
+
+        {samDraft && samSimplified && (
+          <div
+            className="sam-rdp-bar"
+            role="region"
+            aria-label="Rút gọn đa giác SAM RDP"
+          >
+            <Wand2 size={14} aria-hidden="true" />
+            <strong>
+              SAM Polygon: {samDraft.rawPoints.length} → {samSimplified.length}{" "}
+              đỉnh
+            </strong>
+            <label className="sam-rdp-slider">
+              <span>Độ mượt RDP ({samTolerance.toFixed(1)}px)</span>
+              <input
+                type="range"
+                min={0}
+                max={12}
+                step={0.5}
+                value={samTolerance}
+                onChange={(e) => setSamTolerance(Number(e.target.value))}
+              />
+            </label>
+            <button
+              type="button"
+              className="proj-btn is-sm is-primary"
+              onClick={commitSamPolygon}
+            >
+              <Check size={13} />
+              <span>Chốt thành Polygon</span>
+            </button>
+            <button
+              type="button"
+              className="proj-btn is-sm"
+              onClick={() => setSamDraft(null)}
+            >
+              Hủy
+            </button>
           </div>
         )}
 

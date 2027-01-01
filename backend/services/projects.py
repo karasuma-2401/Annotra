@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import re
 import secrets
@@ -14,6 +15,7 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 
 from backend.domain.capabilities import capabilities_for
+from backend.domain.data_engine import compute_image_quality
 from backend.domain.schema import (
     TEMPLATES,
     legacy_project_schema,
@@ -79,6 +81,32 @@ sample_tags_table = sa.Table(
     sa.Column("tag", sa.String, primary_key=True),
     sa.Column("created_by", sa.String, nullable=False, default=""),
     sa.Column("created_at", sa.Float, nullable=False),
+)
+snapshots_table = sa.Table(
+    "studio_snapshot",
+    meta,
+    sa.Column("id", sa.String, primary_key=True),
+    sa.Column("project", sa.String, nullable=False, index=True),
+    sa.Column("name", sa.String, nullable=False),
+    sa.Column("notes", sa.String, nullable=False, default=""),
+    sa.Column("created_by", sa.String, nullable=False),
+    sa.Column("created_at", sa.Float, nullable=False),
+    sa.Column("sample_count", sa.Integer, nullable=False, default=0),
+    sa.Column("box_count", sa.Integer, nullable=False, default=0),
+    sa.Column("split_config", sa.JSON, nullable=False),
+    sa.Column("manifest", sa.JSON, nullable=False),
+)
+api_tokens_table = sa.Table(
+    "studio_api_token",
+    meta,
+    sa.Column("id", sa.String, primary_key=True),
+    sa.Column("owner", sa.String, nullable=False, index=True),
+    sa.Column("name", sa.String, nullable=False),
+    sa.Column("scope", sa.String, nullable=False, default="read_only"),
+    sa.Column("prefix", sa.String, nullable=False),
+    sa.Column("token_hash", sa.String, nullable=False, unique=True),
+    sa.Column("created_at", sa.Float, nullable=False),
+    sa.Column("last_used_at", sa.Float, nullable=True),
 )
 
 
@@ -582,6 +610,7 @@ class ProjectManager:
         conn.execute(audit_table.delete().where(audit_table.c.project == project_id))
         conn.execute(comments_table.delete().where(comments_table.c.project == project_id))
         conn.execute(sample_tags_table.delete().where(sample_tags_table.c.project == project_id))
+        conn.execute(snapshots_table.delete().where(snapshots_table.c.project == project_id))
         conn.execute(samples_table.delete().where(s.project == project_id))
         conn.execute(projects_table.delete().where(p.id == project_id))
         if project_id == self.default_id:
@@ -947,6 +976,10 @@ class ProjectManager:
                     skipped.append(f"{filename} ({exc})")
                     continue
                 key = unique_key(Path(filename).stem)
+                try:
+                    quality = compute_image_quality(raw)
+                except Exception:
+                    quality = None
                 sample = {
                     "id": key,
                     "first": "A1" if pos % 2 == 0 else "A2",
@@ -955,6 +988,7 @@ class ProjectManager:
                     "images": {
                         "real": {"sha256": sha, "size": size, "filename": Path(filename).name}
                     },
+                    "quality": quality,
                     "proposals": [],
                     "instruction": "",
                 }
@@ -997,12 +1031,17 @@ class ProjectManager:
                     skipped.append(f"{stem} (ảnh Before và After giống hệt nhau)")
                     continue
                 key = unique_key(stem)
+                try:
+                    quality = compute_image_quality(sides["after"][1])
+                except Exception:
+                    quality = None
                 sample = {
                     "id": key,
                     "first": "A1" if pos % 2 == 0 else "A2",
                     "mode": mode,
                     "ontology": "dynamic",
                     "images": images,
+                    "quality": quality,
                     "proposals": [],
                     "instruction": "",
                 }
@@ -1022,3 +1061,163 @@ class ProjectManager:
             "unpaired": unpaired,
             "total": len(existing_items) + len(added),
         }
+
+    # --- Wave 3: Manifest-Only Dataset Snapshots & Personal API Tokens ---
+
+    def create_snapshot(
+        self,
+        conn,
+        project_id: str,
+        *,
+        name: str,
+        notes: str,
+        created_by: str,
+        split_config: dict[str, Any],
+        manifest: dict[str, Any],
+        sample_count: int,
+        box_count: int,
+    ) -> dict[str, Any]:
+        sid = "snap-" + secrets.token_hex(6)
+        now = time.time()
+        clean_name = name.strip()[:80]
+        if not clean_name:
+            raise HTTPException(422, "Tên Snapshot không được để trống")
+        conn.execute(
+            snapshots_table.insert().values(
+                id=sid,
+                project=project_id,
+                name=clean_name,
+                notes=(notes or "").strip()[:500],
+                created_by=created_by,
+                created_at=now,
+                sample_count=sample_count,
+                box_count=box_count,
+                split_config=split_config,
+                manifest=manifest,
+            )
+        )
+        return {
+            "id": sid,
+            "project": project_id,
+            "name": clean_name,
+            "notes": (notes or "").strip()[:500],
+            "created_by": created_by,
+            "created_at": now,
+            "sample_count": sample_count,
+            "box_count": box_count,
+            "split_config": split_config,
+        }
+
+    def list_snapshots(self, conn, project_id: str) -> list[dict[str, Any]]:
+        sn = snapshots_table.c
+        rows = conn.execute(
+            sa.select(
+                sn.id,
+                sn.project,
+                sn.name,
+                sn.notes,
+                sn.created_by,
+                sn.created_at,
+                sn.sample_count,
+                sn.box_count,
+                sn.split_config,
+            )
+            .where(sn.project == project_id)
+            .order_by(sn.created_at.desc())
+        ).mappings().all()
+        return [dict(r) for r in rows]
+
+    def get_snapshot(self, conn, project_id: str, snap_id: str) -> dict[str, Any]:
+        sn = snapshots_table.c
+        row = conn.execute(
+            sa.select(snapshots_table).where(sn.project == project_id, sn.id == snap_id)
+        ).mappings().first()
+        if not row:
+            raise HTTPException(404, "Không tìm thấy Snapshot")
+        return dict(row)
+
+    def delete_snapshot(self, conn, project_id: str, snap_id: str) -> dict[str, Any]:
+        sn = snapshots_table.c
+        res = conn.execute(
+            snapshots_table.delete().where(sn.project == project_id, sn.id == snap_id)
+        )
+        if not res.rowcount:
+            raise HTTPException(404, "Không tìm thấy Snapshot")
+        return {"deleted": True, "id": snap_id}
+
+    def create_api_token(
+        self, conn, owner: str, name: str, scope: str = "read_only"
+    ) -> dict[str, Any]:
+        if scope not in ("read_only", "read_write"):
+            raise HTTPException(422, "Phạm vi token phải là read_only hoặc read_write")
+        clean_name = name.strip()[:64]
+        if not clean_name:
+            raise HTTPException(422, "Tên token không được để trống")
+        tid = "tok-" + secrets.token_hex(6)
+        raw_secret = "atr_" + secrets.token_urlsafe(32)
+        digest_hex = hashlib.sha256(raw_secret.encode("utf-8")).hexdigest()
+        prefix = raw_secret[:12] + "…"
+        now = time.time()
+        conn.execute(
+            api_tokens_table.insert().values(
+                id=tid,
+                owner=owner,
+                name=clean_name,
+                scope=scope,
+                prefix=prefix,
+                token_hash=digest_hex,
+                created_at=now,
+                last_used_at=None,
+            )
+        )
+        return {
+            "id": tid,
+            "owner": owner,
+            "name": clean_name,
+            "scope": scope,
+            "prefix": prefix,
+            "token": raw_secret,
+            "created_at": now,
+        }
+
+    def list_api_tokens(self, conn, owner: str) -> list[dict[str, Any]]:
+        tk = api_tokens_table.c
+        rows = conn.execute(
+            sa.select(
+                tk.id,
+                tk.owner,
+                tk.name,
+                tk.scope,
+                tk.prefix,
+                tk.created_at,
+                tk.last_used_at,
+            )
+            .where(tk.owner == owner)
+            .order_by(tk.created_at.desc())
+        ).mappings().all()
+        return [dict(r) for r in rows]
+
+    def delete_api_token(
+        self, conn, token_id: str, owner: str, is_admin: bool = False
+    ) -> dict[str, Any]:
+        tk = api_tokens_table.c
+        q = sa.select(tk.owner).where(tk.id == token_id)
+        row = conn.execute(q).first()
+        if not row:
+            raise HTTPException(404, "Không tìm thấy API token")
+        if not is_admin and row.owner != owner:
+            raise HTTPException(403, "Không có quyền thu hồi token này")
+        conn.execute(api_tokens_table.delete().where(tk.id == token_id))
+        return {"deleted": True, "id": token_id}
+
+    def resolve_api_token(self, conn, raw_token: str) -> tuple[str, str] | None:
+        if not raw_token or not raw_token.startswith("atr_"):
+            return None
+        digest_hex = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+        tk = api_tokens_table.c
+        row = conn.execute(
+            sa.select(tk.id, tk.owner, tk.scope).where(tk.token_hash == digest_hex)
+        ).first()
+        if not row:
+            return None
+        return row.owner, row.scope

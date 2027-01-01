@@ -103,6 +103,9 @@ type Props = {
   activeCommentId?: string;
   onPlacePin?: (xNorm: number, yNorm: number) => void;
   onSelectComment?: (commentId: string) => void;
+  samMode?: boolean;
+  samPreview?: [number, number][] | null;
+  onSamClick?: (xNorm: number, yNorm: number) => void;
   show: boolean;
   focus: boolean;
   expand: () => void;
@@ -224,6 +227,14 @@ export function Viewer(p: Props) {
     if (p.pinMode && e.button === 0 && !p.spacePan) {
       if (a >= 0 && a <= w && b >= 0 && b <= h && w > 0 && h > 0) {
         p.onPlacePin?.(clip(a / w, 0, 1), clip(b / h, 0, 1));
+      }
+      return;
+    }
+
+    // SAM Interactive click-to-polygon mode
+    if (p.samMode && e.button === 0 && !p.spacePan && !p.readonly) {
+      if (a >= 0 && a <= w && b >= 0 && b <= h && w > 0 && h > 0) {
+        p.onSamClick?.(clip(a / w, 0, 1), clip(b / h, 0, 1));
       }
       return;
     }
@@ -503,7 +514,11 @@ export function Viewer(p: Props) {
     };
   }
 
-  const effectiveMode = p.spacePan ? "pan" : p.pinMode ? "pin" : p.mode;
+  const effectiveMode = p.spacePan
+    ? "pan"
+    : p.pinMode || p.samMode
+      ? "pin"
+      : p.mode;
   const fillAlpha = clip((p.fillOpacity ?? 14) / 100, 0, 0.7);
   const sideComments = (p.comments || []).filter(
     (c) => c.side === p.name && c.x !== null && c.y !== null,
@@ -1082,6 +1097,30 @@ export function Viewer(p: Props) {
                   }
                   stroke="#0d0f12"
                   strokeWidth={1.5 * s}
+                />
+              ))}
+            </g>
+          )}
+
+          {/* SAM Interactive + RDP Live Preview Polygon */}
+          {p.samPreview && p.samPreview.length >= 3 && (
+            <g pointerEvents="none">
+              <polygon
+                points={p.samPreview.map((pt) => `${pt[0]},${pt[1]}`).join(" ")}
+                fill="rgba(6, 182, 212, 0.24)"
+                stroke="#06b6d4"
+                strokeWidth={2.4 * s}
+                strokeDasharray={5 * s}
+              />
+              {p.samPreview.map((pt, idx) => (
+                <circle
+                  key={idx}
+                  cx={pt[0]}
+                  cy={pt[1]}
+                  r={3.5 * s}
+                  fill="#ffffff"
+                  stroke="#0891b2"
+                  strokeWidth={1.3 * s}
                 />
               ))}
             </g>

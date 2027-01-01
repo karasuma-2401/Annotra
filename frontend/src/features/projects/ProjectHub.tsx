@@ -33,6 +33,7 @@ import {
   type UploadResult,
   type WorkflowType,
 } from "./types";
+import { VideoExtractor } from "./VideoExtractor";
 
 const PALETTE = [
   "#f0b429",
@@ -168,6 +169,12 @@ export function UploadDatasetModal({
 }) {
   const { lang } = useLocale();
   const [files, setFiles] = useState<File[]>([]);
+  const [failedFiles, setFailedFiles] = useState<File[]>([]);
+  const [uploadTab, setUploadTab] = useState<"files" | "video">("files");
+  const [uploadProgress, setUploadProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<UploadResult | null>(null);
@@ -177,6 +184,9 @@ export function UploadDatasetModal({
   useEffect(() => {
     if (open) {
       setFiles([]);
+      setFailedFiles([]);
+      setUploadProgress(null);
+      setUploadTab("files");
       setError("");
       setResult(null);
       setBusy(false);
@@ -195,20 +205,83 @@ export function UploadDatasetModal({
     setResult(null);
   }
 
-  async function submitUpload() {
-    if (!project || !files.length || busy) return;
+  async function runBatchUpload(targetFiles: File[]) {
+    if (!project || !targetFiles.length || busy) return;
     setBusy(true);
     setError("");
+    setFailedFiles([]);
+
+    // Keep pairs & zip files in one coherent request; chunk large single-image uploads (10/batch, concurrency=2)
+    const hasZip = targetFiles.some((f) =>
+      f.name.toLowerCase().endsWith(".zip"),
+    );
+    const chunkSize =
+      isPair || hasZip || targetFiles.length <= 10 ? targetFiles.length : 10;
+    const chunks: File[][] = [];
+    for (let i = 0; i < targetFiles.length; i += chunkSize) {
+      chunks.push(targetFiles.slice(i, i + chunkSize));
+    }
+
+    setUploadProgress({ done: 0, total: targetFiles.length });
+    const agg: UploadResult = {
+      project: project.id,
+      added: 0,
+      keys: [],
+      skipped: [],
+      unpaired: [],
+      total: project.sample_count,
+    };
+    const nextFailed: File[] = [];
+    let completedFiles = 0;
+    let cursor = 0;
+    let lastError = "";
+
+    const worker = async () => {
+      while (cursor < chunks.length) {
+        const idx = cursor++;
+        const batch = chunks[idx];
+        try {
+          const res = await uploadProjectFiles(project.id, batch);
+          agg.added += res.added;
+          agg.keys.push(...res.keys);
+          agg.skipped.push(...res.skipped);
+          agg.unpaired.push(...res.unpaired);
+          agg.total = Math.max(agg.total, res.total);
+        } catch (err) {
+          lastError = (err as Error).message || "Upload failed";
+          nextFailed.push(...batch);
+        } finally {
+          completedFiles += batch.length;
+          setUploadProgress({
+            done: completedFiles,
+            total: targetFiles.length,
+          });
+        }
+      }
+    };
+
     try {
-      const res: UploadResult = await uploadProjectFiles(project.id, files);
-      setResult(res);
-      setFiles([]);
-      onUploaded(res);
-    } catch (err) {
-      setError((err as Error).message || "Upload failed");
+      const concurrency = Math.min(2, chunks.length);
+      await Promise.all(Array.from({ length: concurrency }, () => worker()));
+      setFailedFiles(nextFailed);
+      if (agg.added > 0 || agg.skipped.length > 0 || agg.unpaired.length > 0) {
+        setResult(agg);
+        onUploaded(agg);
+      }
+      if (nextFailed.length > 0) {
+        setError(
+          `${lastError} (${nextFailed.length} tệp chưa tải được — bấm Thử lại tệp lỗi).`,
+        );
+      } else {
+        setFiles([]);
+      }
     } finally {
       setBusy(false);
     }
+  }
+
+  async function submitUpload() {
+    await runBatchUpload(files);
   }
 
   return (
@@ -256,42 +329,113 @@ export function UploadDatasetModal({
         </header>
 
         <div className="proj-dialog-body">
-          <div
-            className={"proj-dropzone" + (dragOver ? " is-over" : "")}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragOver(true);
-            }}
-            onDragLeave={() => setDragOver(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setDragOver(false);
-              appendFiles(e.dataTransfer.files);
-            }}
-            onClick={() => inputRef.current?.click()}
-          >
-            <input
-              ref={inputRef}
-              type="file"
-              aria-label={
-                lang === "en" ? "Choose images or ZIP" : "Chọn ảnh hoặc tệp ZIP"
-              }
-              multiple
-              accept=".png,.jpg,.jpeg,.webp,.zip,image/png,image/jpeg,image/webp,application/zip"
-              style={{ display: "none" }}
-              onChange={(e) => {
-                appendFiles(e.target.files);
-                e.target.value = "";
+          {!isPair && (
+            <div className="upload-mode-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={uploadTab === "files"}
+                className={
+                  "upload-mode-tab" +
+                  (uploadTab === "files" ? " is-active" : "")
+                }
+                onClick={() => setUploadTab("files")}
+              >
+                {lang === "en" ? "Images / ZIP" : "Ảnh / ZIP"}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={uploadTab === "video"}
+                className={
+                  "upload-mode-tab" +
+                  (uploadTab === "video" ? " is-active" : "")
+                }
+                onClick={() => setUploadTab("video")}
+              >
+                {lang === "en"
+                  ? "Video-to-Frames (.mp4)"
+                  : "Tách khung từ Video (.mp4)"}
+              </button>
+            </div>
+          )}
+
+          {uploadTab === "video" && !isPair ? (
+            <VideoExtractor
+              onFramesExtracted={(extracted) => {
+                setFiles((prev) => [...prev, ...extracted]);
+                setUploadTab("files");
               }}
             />
-            <FileArchive size={26} aria-hidden="true" />
-            <strong>
-              {lang === "en"
-                ? "Click to choose images / ZIP or drag & drop here"
-                : "Bấm để chọn ảnh / file ZIP hoặc kéo thả vào đây"}
-            </strong>
-            <span>PNG · JPEG · WEBP · ZIP</span>
-          </div>
+          ) : (
+            <div
+              className={"proj-dropzone" + (dragOver ? " is-over" : "")}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragOver(true);
+              }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragOver(false);
+                appendFiles(e.dataTransfer.files);
+              }}
+              onClick={() => inputRef.current?.click()}
+            >
+              <input
+                ref={inputRef}
+                type="file"
+                aria-label={
+                  lang === "en"
+                    ? "Choose images or ZIP"
+                    : "Chọn ảnh hoặc tệp ZIP"
+                }
+                multiple
+                accept=".png,.jpg,.jpeg,.webp,.zip,image/png,image/jpeg,image/webp,application/zip"
+                style={{ display: "none" }}
+                onChange={(e) => {
+                  appendFiles(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+              <FileArchive size={26} aria-hidden="true" />
+              <strong>
+                {lang === "en"
+                  ? "Click to choose images / ZIP or drag & drop here"
+                  : "Bấm để chọn ảnh / file ZIP hoặc kéo thả vào đây"}
+              </strong>
+              <span>PNG · JPEG · WEBP · ZIP</span>
+            </div>
+          )}
+
+          {uploadProgress && busy && (
+            <div className="upload-progress">
+              <div className="upload-progress-bar">
+                <div
+                  style={{
+                    width: `${Math.round((uploadProgress.done / Math.max(1, uploadProgress.total)) * 100)}%`,
+                  }}
+                />
+              </div>
+              <small>
+                Đang tải theo lô: {uploadProgress.done}/{uploadProgress.total}{" "}
+                tệp…
+              </small>
+            </div>
+          )}
+
+          {failedFiles.length > 0 && !busy && (
+            <div className="proj-file-summary">
+              <span>{failedFiles.length} tệp bị lỗi mạng</span>
+              <button
+                type="button"
+                className="proj-btn is-sm is-danger"
+                onClick={() => void runBatchUpload(failedFiles)}
+              >
+                Thử lại tệp lỗi
+              </button>
+            </div>
+          )}
 
           {files.length > 0 && (
             <div className="proj-file-summary">
