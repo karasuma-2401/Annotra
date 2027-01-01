@@ -143,10 +143,12 @@ test("Full CRUD UI (Project Settings, Sample Delete, Member Role/Delete, Unassig
   await page.getByText("Ẩn mã").click();
   await page.locator(".invite-box summary").click();
 
-  // Delete temp_qa (never assigned)
-  page.once("dialog", (d) => d.accept());
+  // Delete temp_qa (never assigned) via custom ProUi ConfirmDialog
   await page.getByRole("button", { name: "Xóa thành viên temp_qa" }).click();
-  await expect(page.getByRole("status").first()).toContainText(
+  const confirmDelMember = page.locator(".pro-confirm-dialog");
+  await expect(confirmDelMember).toBeVisible();
+  await confirmDelMember.locator(".pro-btn.is-danger").click();
+  await expect(page.locator(".pro-toast").first()).toContainText(
     "Đã xóa thành viên temp_qa",
   );
 
@@ -198,35 +200,129 @@ test("Full CRUD UI (Project Settings, Sample Delete, Member Role/Delete, Unassig
     'Đã lưu cài đặt dự án "Full CRUD Edited"',
   );
 
-  // 4. Assign both samples to thao (1-step), then UNASSIGN them!
+  // 3b. Wave 1: Test Left App Rail -> Project Cards View + A11y + Screenshot
+  await page.locator(".admin-rail-btn", { hasText: "Dự án" }).click();
+  await expect(page.locator(".proj-cards-grid")).toBeVisible();
+  const cardsAudit = await runA11yAudit(page, "project-cards");
+  expect(cardsAudit.orphanedInputs).toEqual([]);
+  expect(cardsAudit.unlabeledButtons).toEqual([]);
+  expect(cardsAudit.horizontalOverflow).toBe(false);
+  await page.screenshot({ path: "private/wave1-project-cards.png" });
+  await page.locator(".admin-rail-btn", { hasText: "Không gian" }).click();
+  await expect(page.locator("tbody tr")).toHaveCount(2);
+
+  // 3c. Wave 1: Test Thumbnail Gallery View + Class Filter + A11y + Screenshot
+  await page.getByRole("button", { name: "Lưới ảnh" }).click();
+  await expect(page.locator(".gal-grid .gal-card")).toHaveCount(2);
+  await expect(page.locator(".gal-grid .gal-card img").first()).toBeVisible();
+  const galAudit = await runA11yAudit(page, "dataset-gallery");
+  expect(galAudit.orphanedInputs).toEqual([]);
+  expect(galAudit.unlabeledButtons).toEqual([]);
+  expect(galAudit.horizontalOverflow).toBe(false);
+  await page.screenshot({ path: "private/wave1-gallery.png" });
+  await page.getByRole("button", { name: "Bảng" }).click();
+  await expect(page.locator("tbody tr")).toHaveCount(2);
+
+  // 3d. Wave 1: Admin 1-Click Open Editor (Preview -> Direct Edit) + Screenshot
+  await page.getByRole("button", { name: "Mở mẫu img_01" }).click();
+  await expect(page.locator(".admin-direct-editor")).toBeVisible();
+  await page.locator(".viewer").first().waitFor();
+  await expect(page.getByRole("button", { name: "Xem trước" })).toHaveClass(
+    /is-active/,
+  );
+  await page.getByRole("button", { name: "Gán / Sửa trực tiếp" }).click();
+  await expect(
+    page.getByRole("button", { name: "Gán / Sửa trực tiếp" }),
+  ).toHaveClass(/is-active/);
+  await page.screenshot({ path: "private/wave1-admin-editor.png" });
+  await page.getByRole("button", { name: "Quay lại quản trị" }).click();
+  await expect(page.locator("tbody tr")).toHaveCount(2);
+
+  // 3e. Wave 1: Command Palette (Ctrl+K) + Search + Escape
+  await page.keyboard.press("Control+k");
+  const cmdDlg = page.locator(".pro-cmd-dialog");
+  await expect(cmdDlg).toBeVisible();
+  await cmdDlg.locator("input").fill("img_02");
+  await expect(cmdDlg.locator(".pro-cmd-item")).toHaveCount(1);
+  await page.screenshot({ path: "private/wave1-cmd-palette.png" });
+  await page.keyboard.press("Escape");
+  await expect(cmdDlg).toBeHidden();
+
+  // 4. Assign both samples to thao (1-step), then UNASSIGN them via custom ConfirmDialog!
   await page.getByLabel("Chọn tất cả").check();
   await page.getByLabel("Người 1", { exact: true }).selectOption("thao");
   await page.getByText("Giao việc", { exact: true }).click();
   await expect(page.getByRole("status").first()).toContainText("Đã giao 2 mẫu");
 
   await page.getByLabel("Chọn tất cả").check();
-  page.once("dialog", (d) => d.accept());
   await page.getByRole("button", { name: "Hủy giao" }).click();
+  await page.locator(".pro-confirm-dialog .pro-btn.is-primary").click();
   await expect(page.getByRole("status").first()).toContainText(
     "Đã hủy phân công 2 mẫu",
   );
 
-  // 5. Delete 1 sample via row trash button, verify 1 remains
-  page.once("dialog", (d) => d.accept());
+  // 5. Soft-delete 1 sample via row trash button, verify 1 remains
   await page.getByRole("button", { name: "Xóa mẫu img_01" }).click();
+  await page.locator(".pro-confirm-dialog .pro-btn.is-danger").click();
   await expect(page.locator("tbody tr")).toHaveCount(1);
 
-  // 6. Delete the custom project via Project Settings Modal
+  // 6. Soft-delete custom project -> Restore from Trash -> Soft-delete -> Permanent Purge
   await page.getByRole("button", { name: "Cài đặt dự án" }).click();
+  const delDlg = page.locator(".proj-dialog");
+  await delDlg.getByRole("button", { name: "Xóa dự án" }).click();
+  const confirmDelBtn = delDlg.getByRole("button", {
+    name: "Đưa vào Thùng rác",
+  });
+  await expect(confirmDelBtn).toBeDisabled();
+  const confirmInput = delDlg.locator(".proj-danger-confirm input");
+  await confirmInput.fill("wrong-name");
+  await expect(confirmDelBtn).toBeDisabled();
+  await confirmInput.fill("Full CRUD Edited");
+  await expect(confirmDelBtn).toBeEnabled();
+  await page.screenshot({ path: "private/audit-delete-confirm.png" });
+  await confirmDelBtn.click();
+  await expect(page.getByRole("status").first()).toContainText("Thùng rác");
+
+  // Open Trash tab, verify project is listed, Restore it!
+  await page.locator(".admin-rail-btn", { hasText: "Thùng rác" }).click();
+  const trashAudit = await runA11yAudit(page, "trash-view");
+  expect(trashAudit.orphanedInputs).toEqual([]);
+  expect(trashAudit.unlabeledButtons).toEqual([]);
+  await expect(
+    page.locator(".trash-row", { hasText: "Full CRUD Edited" }),
+  ).toBeVisible();
+  await page.screenshot({ path: "private/wave1-trash.png" });
+
+  // Restore then soft-delete from Project Cards then Permanent Purge with type-to-confirm
   await page
-    .locator(".proj-dialog")
-    .getByRole("button", { name: "Xóa dự án" })
+    .locator(".trash-row", { hasText: "Full CRUD Edited" })
+    .getByRole("button", { name: "Khôi phục" })
     .click();
+  await expect(
+    page.locator(".trash-row", { hasText: "Full CRUD Edited" }),
+  ).toHaveCount(0);
+
+  await page.locator(".admin-rail-btn", { hasText: "Dự án" }).click();
   await page
-    .locator(".proj-dialog")
-    .getByRole("button", { name: "Xác nhận xóa vĩnh viễn" })
+    .getByRole("button", { name: "Chuyển Full CRUD Edited vào thùng rác" })
     .click();
-  await expect(page.getByRole("status").first()).toContainText("Đã xóa dự án");
+  await page.locator(".pro-confirm-dialog .pro-btn.is-danger").click();
+
+  await page.locator(".admin-rail-btn", { hasText: "Thùng rác" }).click();
+  await page
+    .locator(".trash-row", { hasText: "Full CRUD Edited" })
+    .getByRole("button", { name: "Xóa vĩnh viễn" })
+    .click();
+  const purgeDlg = page.locator(".pro-confirm-dialog");
+  await expect(purgeDlg).toBeVisible();
+  const purgeBtn = purgeDlg.locator(".pro-btn.is-danger");
+  await expect(purgeBtn).toBeDisabled();
+  await purgeDlg.locator("input").fill("Full CRUD Edited");
+  await expect(purgeBtn).toBeEnabled();
+  await purgeBtn.click();
+  await expect(
+    page.locator(".trash-row", { hasText: "Full CRUD Edited" }),
+  ).toHaveCount(0);
 
   // 7. Audit Editor screen a11y & layout as alice in isolated context
   const edCtx = await browser.newContext({

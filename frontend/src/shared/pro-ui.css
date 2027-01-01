@@ -1,0 +1,354 @@
+/* =========================================================
+   Pro UI Primitives: Floating Toasts, Confirm Dialog & Ctrl+K Palette
+   ========================================================= */
+.pro-toast-stack {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: min(380px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+.pro-toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid var(--border-strong, #c5cedb);
+  background: var(--bg-surface, #ffffff);
+  color: var(--ink, #111827);
+  font-size: 12.5px;
+  font-weight: 500;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+  animation: pro-toast-in 0.16s ease-out;
+}
+
+@keyframes pro-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.pro-toast svg {
+  flex-shrink: 0;
+}
+
+.pro-toast.is-ok {
+  border-left: 3px solid var(--ok, #16a34a);
+}
+
+.pro-toast.is-ok svg {
+  color: var(--ok, #16a34a);
+}
+
+.pro-toast.is-error {
+  border-left: 3px solid var(--danger, #dc2626);
+}
+
+.pro-toast.is-error svg {
+  color: var(--danger, #dc2626);
+}
+
+.pro-toast.is-warn {
+  border-left: 3px solid var(--warn, #d97706);
+}
+
+.pro-toast.is-warn svg {
+  color: var(--warn, #d97706);
+}
+
+.pro-toast.is-info {
+  border-left: 3px solid var(--info, #2563eb);
+}
+
+.pro-toast.is-info svg {
+  color: var(--info, #2563eb);
+}
+
+.pro-toast span {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.pro-toast-close {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-3, #667085);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.pro-toast-close:hover {
+  background: var(--bg-hover, #edf1f6);
+  color: var(--ink, #111827);
+}
+
+/* Custom Confirm Dialog */
+.pro-confirm-backdrop,
+.pro-cmd-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  background: rgba(15, 23, 42, 0.48);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.pro-cmd-backdrop {
+  align-items: flex-start;
+  padding-top: min(14vh, 110px);
+}
+
+.pro-confirm-dialog {
+  width: min(440px, 100%);
+  background: var(--bg-surface, #ffffff);
+  color: var(--ink, #111827);
+  border: 1px solid var(--border-strong, #c5cedb);
+  border-top: 2px solid var(--accent-solid, #c75121);
+  border-radius: var(--radius-md, 8px);
+  padding: 16px 18px;
+  box-shadow: 0 20px 44px rgba(15, 23, 42, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pro-confirm-dialog.is-danger {
+  border-top-color: var(--danger, #dc2626);
+}
+
+.pro-confirm-dialog h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.pro-confirm-dialog p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-2, #475467);
+  line-height: 1.5;
+}
+
+.pro-confirm-type {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink, #111827);
+}
+
+.pro-confirm-type code {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--bg-base, #f3f5f8);
+  border: 1px solid var(--border-strong, #c5cedb);
+}
+
+.pro-confirm-type input {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--radius-xs, 4px);
+  border: 1px solid var(--border-strong, #c5cedb);
+  background: var(--bg-input, #ffffff);
+  color: var(--ink, #111827);
+  font: inherit;
+  font-size: 13px;
+}
+
+.pro-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.pro-btn {
+  height: 32px;
+  padding: 0 13px;
+  border-radius: var(--radius-xs, 4px);
+  border: 1px solid var(--border-strong, #c5cedb);
+  background: var(--bg-surface, #ffffff);
+  color: var(--ink, #111827);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.pro-btn:hover:not(:disabled) {
+  background: var(--bg-hover, #edf1f6);
+}
+
+.pro-btn.is-primary {
+  background: var(--accent-solid, #c75121);
+  border-color: var(--accent-solid, #c75121);
+  color: #ffffff;
+}
+
+.pro-btn.is-primary:hover:not(:disabled) {
+  filter: brightness(0.94);
+}
+
+.pro-btn.is-danger {
+  background: var(--danger, #dc2626);
+  border-color: var(--danger, #dc2626);
+  color: #ffffff;
+}
+
+.pro-btn.is-danger:hover:not(:disabled) {
+  filter: brightness(0.92);
+}
+
+.pro-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Command Palette (Ctrl+K) */
+.pro-cmd-dialog {
+  width: min(560px, 100%);
+  background: var(--bg-surface, #ffffff);
+  color: var(--ink, #111827);
+  border: 1px solid var(--border-strong, #c5cedb);
+  border-radius: var(--radius-md, 8px);
+  box-shadow: 0 24px 56px rgba(15, 23, 42, 0.28);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.pro-cmd-input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--border, #dce2ea);
+  color: var(--ink-3, #667085);
+}
+
+.pro-cmd-input-row input {
+  flex: 1;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink, #111827);
+  font: inherit;
+  font-size: 13.5px;
+}
+
+.pro-cmd-kbd {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong, #c5cedb);
+  background: var(--bg-base, #f3f5f8);
+  color: var(--ink-2, #475467);
+}
+
+.pro-cmd-list {
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pro-cmd-empty {
+  padding: 24px 12px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--ink-3, #667085);
+}
+
+.pro-cmd-item {
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-xs, 4px);
+  background: transparent;
+  color: var(--ink, #111827);
+  font: inherit;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.pro-cmd-item.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.pro-cmd-icon {
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-2, #475467);
+  flex-shrink: 0;
+}
+
+.pro-cmd-item.is-active .pro-cmd-icon {
+  color: var(--accent-text);
+}
+
+.pro-cmd-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pro-cmd-copy strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pro-cmd-copy small {
+  font-size: 11px;
+  color: var(--ink-3, #667085);
+}
+
+.pro-cmd-group {
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--bg-base, #f3f5f8);
+  color: var(--ink-2, #475467);
+}
+
+.pro-cmd-enter {
+  flex-shrink: 0;
+  opacity: 0.7;
+}

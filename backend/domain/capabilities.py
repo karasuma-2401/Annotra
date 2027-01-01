@@ -1,0 +1,103 @@
+"""Single-source Capability Matrix for all 6 Computer Vision task modalities."""
+
+from __future__ import annotations
+
+from typing import Any
+
+CAPABILITY_MATRIX: dict[str, dict[str, Any]] = {
+    "detection": {
+        "task_type": "detection",
+        "label_vi": "Phát hiện đối tượng (BBox)",
+        "label_en": "Object Detection (BBox)",
+        "default_shape": "bbox",
+        "allowed_shapes": ["bbox", "polygon", "obb", "keypoint"],
+        "supports_crosshair": True,
+        "supports_sam": True,
+        "supports_obb_snap": False,
+        "supports_pair_compare": False,
+        "supports_copy_paste": True,
+        "export_formats": ["yolo", "coco", "voc", "csv"],
+        "import_formats": ["yolo", "coco", "ai_json"],
+        "health_metrics": ["class_balance", "null_ratio", "coco_box_size", "quality_flags"],
+    },
+    "segmentation": {
+        "task_type": "segmentation",
+        "label_vi": "Phân đoạn đa giác (Polygon)",
+        "label_en": "Instance Segmentation (Polygon)",
+        "default_shape": "polygon",
+        "allowed_shapes": ["polygon", "bbox", "obb", "keypoint"],
+        "supports_crosshair": True,
+        "supports_sam": True,
+        "supports_obb_snap": False,
+        "supports_pair_compare": False,
+        "supports_copy_paste": True,
+        "export_formats": ["yolo", "coco", "csv"],
+        "import_formats": ["yolo", "coco", "ai_json"],
+        "health_metrics": ["class_balance", "null_ratio", "coco_box_size", "polygon_vertices", "quality_flags"],
+    },
+    "obb": {
+        "task_type": "obb",
+        "label_vi": "Hộp xoay (OBB)",
+        "label_en": "Oriented Detection (OBB)",
+        "default_shape": "obb",
+        "allowed_shapes": ["obb", "bbox", "polygon"],
+        "supports_crosshair": True,
+        "supports_sam": False,
+        "supports_obb_snap": True,
+        "supports_pair_compare": False,
+        "supports_copy_paste": True,
+        "export_formats": ["yolo", "coco", "csv"],
+        "import_formats": ["yolo", "coco", "ai_json"],
+        "health_metrics": ["class_balance", "null_ratio", "obb_angles", "quality_flags"],
+    },
+    "keypoint": {
+        "task_type": "keypoint",
+        "label_vi": "Điểm mốc (Keypoint)",
+        "label_en": "Keypoint Detection",
+        "default_shape": "keypoint",
+        "allowed_shapes": ["keypoint", "bbox"],
+        "supports_crosshair": True,
+        "supports_sam": False,
+        "supports_obb_snap": False,
+        "supports_pair_compare": False,
+        "supports_copy_paste": True,
+        "export_formats": ["coco", "csv"],
+        "import_formats": ["coco", "ai_json"],
+        "health_metrics": ["class_balance", "null_ratio", "keypoint_visibility", "quality_flags"],
+    },
+    "classification": {
+        "task_type": "classification",
+        "label_vi": "Phân loại ảnh (Classification)",
+        "label_en": "Image Classification",
+        "default_shape": None,
+        "allowed_shapes": [],
+        "supports_crosshair": False,
+        "supports_sam": False,
+        "supports_obb_snap": False,
+        "supports_pair_compare": False,
+        "supports_copy_paste": True,
+        "export_formats": ["csv", "coco"],
+        "import_formats": ["csv"],
+        "health_metrics": ["class_balance", "null_ratio", "multilabel_density", "quality_flags"],
+    },
+    "pair_detection": {
+        "task_type": "pair_detection",
+        "label_vi": "So sánh cặp ảnh (Before / After)",
+        "label_en": "Before / After Pair Detection",
+        "default_shape": "bbox",
+        "allowed_shapes": ["bbox", "polygon", "obb", "keypoint"],
+        "supports_crosshair": True,
+        "supports_sam": True,
+        "supports_obb_snap": False,
+        "supports_pair_compare": True,
+        "supports_copy_paste": True,
+        "export_formats": ["coco", "yolo", "voc", "csv"],
+        "import_formats": ["ai_json"],
+        "health_metrics": ["class_balance", "pair_change_ratio", "quality_flags"],
+    },
+}
+
+
+def capabilities_for(schema: dict[str, Any] | None) -> dict[str, Any]:
+    task_type = (schema or {}).get("task_type", "detection")
+    return dict(CAPABILITY_MATRIX.get(task_type, CAPABILITY_MATRIX["detection"]))

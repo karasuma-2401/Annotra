@@ -1218,6 +1218,7 @@ export function ProjectSettingsModal({
   const [objAttrs, setObjAttrs] = useState<AttributeDef[]>([]);
   const [sampleAttrs, setSampleAttrs] = useState<AttributeDef[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -1241,6 +1242,7 @@ export function ProjectSettingsModal({
       })),
     );
     setConfirmDelete(false);
+    setDeleteConfirmText("");
     setBusy(false);
     setError("");
   }, [open, project?.id]);
@@ -1338,7 +1340,7 @@ export function ProjectSettingsModal({
   }
 
   async function handleDelete() {
-    if (!project || busy || isLegacy) return;
+    if (!project || busy) return;
     setBusy(true);
     setError("");
     try {
@@ -1789,58 +1791,92 @@ export function ProjectSettingsModal({
                     </div>
                   ))}
                 </div>
+              </>
+            )}
 
-                <hr className="proj-divider" />
+            <hr className="proj-divider" />
 
-                <div className="proj-danger-zone">
-                  <div>
-                    <strong>
-                      {lang === "en" ? "Delete project" : "Xóa dự án này"}
-                    </strong>
-                    <small>
+            <div
+              className={
+                "proj-danger-zone" + (confirmDelete ? " is-confirming" : "")
+              }
+            >
+              <div className="proj-danger-head">
+                <div>
+                  <strong>
+                    {lang === "en"
+                      ? "Move project to Trash"
+                      : "Đưa dự án vào Thùng rác"}
+                  </strong>
+                  <small>
+                    {lang === "en"
+                      ? "Soft-deletes this project into Trash. You can restore it anytime or permanently delete it there."
+                      : "Xóa mềm dự án vào Thùng rác. Bạn có thể khôi phục bất cứ lúc nào hoặc xóa vĩnh viễn trong mục Thùng rác."}
+                  </small>
+                </div>
+                {!confirmDelete && (
+                  <button
+                    type="button"
+                    className="proj-btn is-danger is-sm"
+                    disabled={busy}
+                    onClick={() => {
+                      setDeleteConfirmText("");
+                      setConfirmDelete(true);
+                    }}
+                  >
+                    <Trash2 size={13} />
+                    <span>{lang === "en" ? "Delete" : "Xóa dự án"}</span>
+                  </button>
+                )}
+              </div>
+              {confirmDelete && (
+                <div className="proj-danger-confirm">
+                  <label className="proj-danger-label">
+                    <span>
+                      {lang === "en" ? "Type " : "Nhập chính xác tên dự án "}
+                      <code>{project.name}</code>
                       {lang === "en"
-                        ? "Permanently deletes all samples, assignments, and annotations in this project."
-                        : "Xóa vĩnh viễn toàn bộ mẫu ảnh, phân công và nhãn đã gán của dự án này."}
-                    </small>
-                  </div>
-                  {confirmDelete ? (
-                    <div className="proj-danger-actions">
-                      <button
-                        type="button"
-                        className="proj-btn is-sm"
-                        disabled={busy}
-                        onClick={() => setConfirmDelete(false)}
-                      >
-                        {lang === "en" ? "Cancel" : "Hủy"}
-                      </button>
-                      <button
-                        type="button"
-                        className="proj-btn is-danger is-sm"
-                        disabled={busy}
-                        onClick={() => void handleDelete()}
-                      >
-                        <Trash2 size={13} />
-                        <span>
-                          {lang === "en"
-                            ? "Confirm delete"
-                            : "Xác nhận xóa vĩnh viễn"}
-                        </span>
-                      </button>
-                    </div>
-                  ) : (
+                        ? " to move to Trash:"
+                        : " để xác nhận xóa:"}
+                    </span>
+                    <input
+                      type="text"
+                      autoFocus
+                      value={deleteConfirmText}
+                      placeholder={project.name}
+                      disabled={busy}
+                      onChange={(e) => setDeleteConfirmText(e.target.value)}
+                    />
+                  </label>
+                  <div className="proj-danger-actions">
+                    <button
+                      type="button"
+                      className="proj-btn is-sm"
+                      disabled={busy}
+                      onClick={() => {
+                        setConfirmDelete(false);
+                        setDeleteConfirmText("");
+                      }}
+                    >
+                      {lang === "en" ? "Cancel" : "Hủy"}
+                    </button>
                     <button
                       type="button"
                       className="proj-btn is-danger is-sm"
-                      disabled={busy}
-                      onClick={() => setConfirmDelete(true)}
+                      disabled={
+                        busy || deleteConfirmText.trim() !== project.name
+                      }
+                      onClick={() => void handleDelete()}
                     >
                       <Trash2 size={13} />
-                      <span>{lang === "en" ? "Delete" : "Xóa dự án"}</span>
+                      <span>
+                        {lang === "en" ? "Move to Trash" : "Đưa vào Thùng rác"}
+                      </span>
                     </button>
-                  )}
+                  </div>
                 </div>
-              </>
-            )}
+              )}
+            </div>
           </div>
 
           {error && (

@@ -24,6 +24,7 @@ TABLES = {
     "studio_session",
     "studio_project",
     "studio_sample",
+    "studio_setting",
 }
 
 

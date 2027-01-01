@@ -4,6 +4,8 @@ import { StudioTheme } from "./shared/theme";
 
 import { StudioLocale } from "./shared/i18n";
 
+import { ProUiProvider } from "./shared/ProUi";
+
 import { Gate } from "./app/Gate";
 
 import { App } from "./app/App";
@@ -28,12 +30,16 @@ import "./features/workflow/compare.css";
 
 import "./features/projects/projects.css";
 
+import "./shared/pro-ui.css";
+
 createRoot(document.getElementById("root")!).render(
   <StudioLocale>
     <StudioTheme>
-      <Gate>
-        <App />
-      </Gate>
+      <ProUiProvider>
+        <Gate>
+          <App />
+        </Gate>
+      </ProUiProvider>
     </StudioTheme>
   </StudioLocale>,
 );

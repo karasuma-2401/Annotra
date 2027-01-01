@@ -13,6 +13,7 @@ from typing import Any
 import sqlalchemy as sa
 from fastapi import HTTPException
 
+from backend.domain.capabilities import capabilities_for
 from backend.domain.schema import (
     TEMPLATES,
     legacy_project_schema,
@@ -37,6 +38,7 @@ projects_table = sa.Table(
     sa.Column("schema", sa.JSON, nullable=False),
     sa.Column("created_at", sa.Float, nullable=False),
     sa.Column("is_legacy", sa.Boolean, nullable=False, default=False),
+    sa.Column("deleted_at", sa.Float, nullable=True),
 )
 samples_table = sa.Table(
     "studio_sample",
@@ -45,6 +47,13 @@ samples_table = sa.Table(
     sa.Column("key", sa.String, primary_key=True),
     sa.Column("position", sa.Integer, nullable=False),
     sa.Column("data", sa.JSON, nullable=False),
+    sa.Column("deleted_at", sa.Float, nullable=True),
+)
+settings_table = sa.Table(
+    "studio_setting",
+    meta,
+    sa.Column("key", sa.String, primary_key=True),
+    sa.Column("value", sa.String, nullable=False),
 )
 
 
@@ -137,7 +146,27 @@ class ProjectManager:
         self.default_items = default_items
         self.store = store
         meta.create_all(db)
+        self._ensure_v3_columns()
         self._ensure_default_record()
+
+    def _ensure_v3_columns(self):
+        insp = sa.inspect(self.db)
+        col_type = "DOUBLE PRECISION" if self.db.dialect.name == "postgresql" else "FLOAT"
+        with self.db.begin() as conn:
+            for tbl_name in ("studio_project", "studio_sample"):
+                existing_cols = {c["name"] for c in insp.get_columns(tbl_name)}
+                if "deleted_at" not in existing_cols:
+                    conn.execute(
+                        sa.text(f'ALTER TABLE "{tbl_name}" ADD COLUMN deleted_at {col_type}')
+                    )
+
+    def _is_default_purged(self, conn) -> bool:
+        st = settings_table.c
+        return bool(
+            conn.scalar(
+                sa.select(st.value).where(st.key == f"purged_default:{self.default_id}")
+            )
+        )
 
     def _ensure_default_record(self):
         has_legacy_items = bool(self.default_items)
@@ -162,6 +191,8 @@ class ProjectManager:
             schema = dict(TEMPLATES["object_detection"]["schema"])
         p = projects_table.c
         with self.db.begin() as conn:
+            if self._is_default_purged(conn):
+                return
             exists = conn.scalar(sa.select(p.id).where(p.id == self.default_id))
             if not exists:
                 conn.execute(
@@ -174,52 +205,120 @@ class ProjectManager:
                         schema=schema,
                         created_at=time.time(),
                         is_legacy=has_legacy_items,
+                        deleted_at=None,
                     )
                 )
 
     def resolve(self, conn, project_id: str | None) -> tuple[str, dict[str, Any], dict[str, dict[str, Any]]]:
-        pid = (project_id or "").strip() or self.default_id
+        explicit = (project_id or "").strip()
         p = projects_table.c
-        row = conn.execute(sa.select(projects_table).where(p.id == pid)).mappings().first()
-        if not row:
-            if pid == self.default_id:
-                self._ensure_default_record()
-                row = conn.execute(sa.select(projects_table).where(p.id == pid)).mappings().first()
-            else:
+        if explicit:
+            row = conn.execute(
+                sa.select(projects_table).where(p.id == explicit, p.deleted_at.is_(None))
+            ).mappings().first()
+            if not row:
                 raise HTTPException(404, "Không tìm thấy dự án")
+        else:
+            row = conn.execute(
+                sa.select(projects_table).where(
+                    p.id == self.default_id, p.deleted_at.is_(None)
+                )
+            ).mappings().first()
+            if not row and not self._is_default_purged(conn):
+                any_default = conn.scalar(
+                    sa.select(p.id).where(p.id == self.default_id)
+                )
+                if not any_default:
+                    self._ensure_default_record()
+                    row = conn.execute(
+                        sa.select(projects_table).where(
+                            p.id == self.default_id, p.deleted_at.is_(None)
+                        )
+                    ).mappings().first()
+            if not row:
+                row = conn.execute(
+                    sa.select(projects_table)
+                    .where(p.deleted_at.is_(None))
+                    .order_by(p.created_at.desc())
+                    .limit(1)
+                ).mappings().first()
+            if not row:
+                empty_schema = dict(TEMPLATES["object_detection"]["schema"])
+                return (
+                    "",
+                    {
+                        "id": "",
+                        "name": "No active project",
+                        "description": "",
+                        "template": "object_detection",
+                        "workflow": "single",
+                        "schema": empty_schema,
+                        "is_legacy": False,
+                        "deleted_at": None,
+                    },
+                    {},
+                )
         meta_dict = dict(row)
+        pid = meta_dict["id"]
         if pid == self.default_id and meta_dict.get("is_legacy"):
             return pid, meta_dict, self.default_items
         s = samples_table.c
         sample_rows = conn.execute(
-            sa.select(s.key, s.data).where(s.project == pid).order_by(s.position, s.key)
+            sa.select(s.key, s.data)
+            .where(s.project == pid, s.deleted_at.is_(None))
+            .order_by(s.position, s.key)
         ).all()
         items = {r.key: dict(r.data) for r in sample_rows}
         return pid, meta_dict, items
 
-    def list_projects(self, conn, user: str, jobs_table, events_table, current_fn) -> list[dict[str, Any]]:
+    def list_projects(
+        self,
+        conn,
+        user: str,
+        jobs_table,
+        events_table,
+        current_fn,
+        *,
+        include_deleted: bool = False,
+    ) -> list[dict[str, Any]]:
         p = projects_table.c
         s = samples_table.c
         j = jobs_table.c
         e = events_table.c
 
+        q = sa.select(projects_table)
+        if not include_deleted or user != "admin":
+            q = q.where(p.deleted_at.is_(None))
         rows = conn.execute(
-            sa.select(projects_table).order_by(p.is_legacy.desc(), p.created_at.desc())
+            q.order_by(p.deleted_at.is_not(None), p.is_legacy.desc(), p.created_at.desc())
         ).mappings().all()
 
-        # Precompute sample counts for DB-backed projects
+        # Precompute active sample counts and first cover sample per DB-backed project
         db_counts = dict(
             conn.execute(
-                sa.select(s.project, sa.func.count()).group_by(s.project)
+                sa.select(s.project, sa.func.count())
+                .where(s.deleted_at.is_(None))
+                .group_by(s.project)
             ).all()
         )
-        # Precompute job counts per project
+        cover_by_proj: dict[str, tuple[str, str]] = {}
+        first_samples = conn.execute(
+            sa.select(s.project, s.key, s.data)
+            .where(s.deleted_at.is_(None))
+            .order_by(s.project, s.position, s.key)
+        ).all()
+        for proj_id, skey, sdata in first_samples:
+            if proj_id not in cover_by_proj and isinstance(sdata, dict):
+                imgs = sdata.get("images") or {}
+                side = "after" if "after" in imgs else next(iter(imgs), "")
+                if side:
+                    cover_by_proj[proj_id] = (skey, side)
+
         assigned_counts = dict(
             conn.execute(
                 sa.select(j.project, sa.func.count()).group_by(j.project)
             ).all()
         )
-        # User's assigned project set
         user_projects = (
             None
             if user == "admin"
@@ -249,6 +348,13 @@ class ProjectManager:
             needed = 1 if r["workflow"] == "single" else 2
             done_map = done_by_proj.get(pid, {})
             completed = sum(1 for actors in done_map.values() if len(actors) >= needed)
+            if r["is_legacy"] and self.default_items:
+                first_k = next(iter(self.default_items))
+                imgs = self.default_items[first_k].get("images") or {}
+                cover_side = "after" if "after" in imgs else next(iter(imgs), "")
+                cover_key = first_k if cover_side else ""
+            else:
+                cover_key, cover_side = cover_by_proj.get(pid, ("", ""))
             result.append(
                 {
                     "id": pid,
@@ -257,12 +363,16 @@ class ProjectManager:
                     "template": r["template"],
                     "workflow": r["workflow"],
                     "schema": r["schema"],
+                    "capabilities": capabilities_for(r["schema"]),
                     "created_at": r["created_at"],
+                    "deleted_at": r.get("deleted_at"),
                     "is_legacy": bool(r["is_legacy"]),
                     "is_default": pid == self.default_id,
                     "sample_count": total,
                     "assigned_count": int(assigned_counts.get(pid, 0)),
                     "completed_count": completed,
+                    "cover_key": cover_key,
+                    "cover_side": cover_side,
                 }
             )
         return result
@@ -379,20 +489,103 @@ class ProjectManager:
         updated = conn.execute(sa.select(projects_table).where(p.id == project_id)).mappings().first()
         return dict(updated)
 
-    def delete_project(self, conn, project_id: str, jobs_table, events_table, audit_table):
-        if project_id == self.default_id:
-            raise HTTPException(409, "Không thể xóa dự án mặc định")
+    def _collect_sample_hashes(self, rows) -> set[str]:
+        hashes: set[str] = set()
+        for data in rows:
+            if not isinstance(data, dict):
+                continue
+            for info in (data.get("images") or {}).values():
+                sha = info.get("sha256")
+                if isinstance(sha, str) and len(sha) == 64:
+                    hashes.add(sha)
+        return hashes
+
+    def _cleanup_unreferenced_hashes(self, conn, candidate_hashes: set[str]) -> int:
+        if not candidate_hashes or not hasattr(self.store, "delete_image"):
+            return 0
+        s = samples_table.c
+        still_used = self._collect_sample_hashes(
+            conn.scalars(sa.select(s.data)).all()
+        )
+        # Never delete images referenced by the legacy default manifest
+        for it in self.default_items.values():
+            for info in (it.get("images") or {}).values():
+                sha = info.get("sha256")
+                if sha:
+                    still_used.add(sha)
+        orphan_hashes = candidate_hashes - still_used
+        deleted_files = 0
+        for sha in orphan_hashes:
+            if self.store.delete_image(sha):
+                deleted_files += 1
+        return deleted_files
+
+    def delete_project(
+        self,
+        conn,
+        project_id: str,
+        jobs_table,
+        events_table,
+        audit_table,
+        *,
+        permanent: bool = False,
+    ) -> dict[str, Any]:
         p = projects_table.c
-        row = conn.execute(sa.select(p.id, p.is_legacy).where(p.id == project_id)).first()
+        row = conn.execute(
+            sa.select(p.id, p.is_legacy, p.deleted_at).where(p.id == project_id)
+        ).first()
         if not row:
             raise HTTPException(404, "Không tìm thấy dự án")
-        if row.is_legacy:
-            raise HTTPException(409, "Không thể xóa dự án mặc định")
+        if not permanent:
+            if row.deleted_at is not None:
+                return {"deleted": True, "permanent": False, "id": project_id}
+            conn.execute(
+                projects_table.update()
+                .where(p.id == project_id)
+                .values(deleted_at=time.time())
+            )
+            return {"deleted": True, "permanent": False, "id": project_id}
+
+        # Permanent purge with ref-counted storage cleanup
+        s = samples_table.c
+        sample_datas = conn.scalars(
+            sa.select(s.data).where(s.project == project_id)
+        ).all()
+        candidate_hashes = self._collect_sample_hashes(sample_datas)
         conn.execute(events_table.delete().where(events_table.c.project == project_id))
         conn.execute(jobs_table.delete().where(jobs_table.c.project == project_id))
         conn.execute(audit_table.delete().where(audit_table.c.project == project_id))
-        conn.execute(samples_table.delete().where(samples_table.c.project == project_id))
+        conn.execute(samples_table.delete().where(s.project == project_id))
         conn.execute(projects_table.delete().where(p.id == project_id))
+        if project_id == self.default_id:
+            st = settings_table.c
+            flag_key = f"purged_default:{self.default_id}"
+            if not conn.scalar(sa.select(st.key).where(st.key == flag_key)):
+                conn.execute(
+                    settings_table.insert().values(key=flag_key, value=str(time.time()))
+                )
+        purged_files = self._cleanup_unreferenced_hashes(conn, candidate_hashes)
+        return {
+            "deleted": True,
+            "permanent": True,
+            "id": project_id,
+            "purged_files": purged_files,
+        }
+
+    def restore_project(self, conn, project_id: str) -> dict[str, Any]:
+        p = projects_table.c
+        row = conn.execute(
+            sa.select(projects_table).where(p.id == project_id)
+        ).mappings().first()
+        if not row:
+            raise HTTPException(404, "Không tìm thấy dự án")
+        conn.execute(
+            projects_table.update().where(p.id == project_id).values(deleted_at=None)
+        )
+        updated = conn.execute(
+            sa.select(projects_table).where(p.id == project_id)
+        ).mappings().first()
+        return dict(updated)
 
     def delete_samples(
         self,
@@ -401,29 +594,83 @@ class ProjectManager:
         keys: list[str],
         jobs_table,
         events_table,
+        *,
+        permanent: bool = False,
     ) -> dict[str, Any]:
-        pid, proj, existing_items = self.resolve(conn, project_id)
+        p = projects_table.c
+        proj = conn.execute(
+            sa.select(projects_table).where(p.id == project_id)
+        ).mappings().first()
+        if not proj:
+            raise HTTPException(404, "Không tìm thấy dự án")
         if proj["is_legacy"]:
             raise HTTPException(
                 409,
-                "Dự án manifest mặc định chỉ đọc; không thể xóa mẫu trực tiếp trên web.",
+                "Dự án manifest mặc định chỉ đọc; không thể xóa từng mẫu trực tiếp trên web.",
             )
-        clean_keys = [k for k in dict.fromkeys(keys) if k in existing_items]
-        if not clean_keys:
-            raise HTTPException(404, "Không tìm thấy mẫu cần xóa")
         s = samples_table.c
         j = jobs_table.c
         e = events_table.c
+        clean_req = list(dict.fromkeys(keys))
+        q = sa.select(s.key, s.data).where(s.project == project_id, s.key.in_(clean_req))
+        if not permanent:
+            q = q.where(s.deleted_at.is_(None))
+        matched = conn.execute(q).all()
+        clean_keys = [r.key for r in matched]
+        if not clean_keys:
+            raise HTTPException(404, "Không tìm thấy mẫu cần xóa")
+
+        if not permanent:
+            conn.execute(
+                samples_table.update()
+                .where(s.project == project_id, s.key.in_(clean_keys))
+                .values(deleted_at=time.time())
+            )
+            return {"deleted": len(clean_keys), "keys": clean_keys, "permanent": False}
+
+        candidate_hashes = self._collect_sample_hashes([r.data for r in matched])
         conn.execute(
-            events_table.delete().where(e.project == pid, e.key.in_(clean_keys))
+            events_table.delete().where(e.project == project_id, e.key.in_(clean_keys))
         )
         conn.execute(
-            jobs_table.delete().where(j.project == pid, j.key.in_(clean_keys))
+            jobs_table.delete().where(j.project == project_id, j.key.in_(clean_keys))
         )
         conn.execute(
-            samples_table.delete().where(s.project == pid, s.key.in_(clean_keys))
+            samples_table.delete().where(s.project == project_id, s.key.in_(clean_keys))
         )
-        return {"deleted": len(clean_keys), "keys": clean_keys}
+        purged_files = self._cleanup_unreferenced_hashes(conn, candidate_hashes)
+        return {
+            "deleted": len(clean_keys),
+            "keys": clean_keys,
+            "permanent": True,
+            "purged_files": purged_files,
+        }
+
+    def list_trashed_samples(self, conn, project_id: str) -> list[dict[str, Any]]:
+        s = samples_table.c
+        rows = conn.execute(
+            sa.select(s.key, s.deleted_at, s.data)
+            .where(s.project == project_id, s.deleted_at.is_not(None))
+            .order_by(s.deleted_at.desc())
+        ).all()
+        return [
+            {
+                "id": r.key,
+                "deleted_at": r.deleted_at,
+                "sides": list((r.data.get("images") or {}).keys()) if isinstance(r.data, dict) else [],
+            }
+            for r in rows
+        ]
+
+    def restore_samples(self, conn, project_id: str, keys: list[str]) -> dict[str, Any]:
+        s = samples_table.c
+        clean_keys = list(dict.fromkeys(keys))
+        res = conn.execute(
+            samples_table.update()
+            .where(s.project == project_id, s.key.in_(clean_keys), s.deleted_at.is_not(None))
+            .values(deleted_at=None)
+        )
+        return {"restored": int(res.rowcount or 0)}
 
     def add_uploaded_samples(
         self,

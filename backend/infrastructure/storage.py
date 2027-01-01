@@ -137,6 +137,22 @@ class Bucket:
                     self._cache_bytes -= len(evicted)
         return sha, size
 
+    def delete_image(self, sha: str) -> bool:
+        if not re.fullmatch(r"[a-f0-9]{64}", sha):
+            return False
+        cache = getattr(self, "_image_cache", None)
+        lock = getattr(self, "_cache_lock", None)
+        if cache is not None and lock is not None:
+            with lock:
+                existing = cache.pop(sha, None)
+                if existing is not None:
+                    self._cache_bytes -= len(existing)
+        try:
+            self.client.delete_object(Bucket=self.name, Key="images/" + sha)
+            return True
+        except (ClientError, BotoCoreError, OSError):
+            return False
+
     def publish(self, path):
         _, items = load_project(path)
         data = json.dumps(list(items.values()), sort_keys=True).encode()
@@ -210,3 +226,17 @@ class LocalImageStore:
                     _, evicted = self._image_cache.popitem(last=False)
                     self._cache_bytes -= len(evicted)
         return data
+
+    def delete_image(self, sha: str) -> bool:
+        if not re.fullmatch(r"[a-f0-9]{64}", sha):
+            return False
+        with self._cache_lock:
+            existing = self._image_cache.pop(sha, None)
+            if existing is not None:
+                self._cache_bytes -= len(existing)
+        target = self.images_dir / sha
+        try:
+            target.unlink(missing_ok=True)
+            return True
+        except OSError:
+            return False

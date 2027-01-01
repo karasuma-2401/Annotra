@@ -104,6 +104,7 @@ type Props = {
   done: () => Promise<void>;
   onDraftSaved?: () => void;
   onWorkflowDone: () => Promise<boolean>;
+  readOnlyPreview?: boolean;
 };
 
 export function Editor(p: Props) {
@@ -150,6 +151,7 @@ export function Editor(p: Props) {
   const [helpOpen, setHelpOpen] = useState(false);
   const [hasDirty, setHasDirty] = useState(false);
   const [workflowOpen, setWorkflowOpen] = useState(false);
+  const [activeOthers, setActiveOthers] = useState<string[]>([]);
   const [isOffline, setIsOffline] = useState(
     () => typeof navigator !== "undefined" && navigator.onLine === false,
   );
@@ -561,6 +563,35 @@ export function Editor(p: Props) {
     return () => clearInterval(id);
   }, [!!d, locked]);
 
+  useEffect(() => {
+    let live = true;
+    const ping = () => {
+      void request(
+        "presence/" + encodeURIComponent(p.current),
+        {},
+        {
+          project: p.project,
+        },
+      )
+        .then((res: { active_others?: string[] }) => {
+          if (live && Array.isArray(res?.active_others)) {
+            setActiveOthers(res.active_others);
+          }
+        })
+        .catch(() => {});
+    };
+    ping();
+    const timer = window.setInterval(ping, 20000);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+      void request("presence/" + encodeURIComponent(p.current), undefined, {
+        method: "DELETE",
+        project: p.project,
+      }).catch(() => {});
+    };
+  }, [p.current, p.project]);
+
   function change(data: Draft, record = true) {
     if (!d || locked || busy || paused || reloadingRef.current) return;
     if (record) {
@@ -951,7 +982,7 @@ export function Editor(p: Props) {
     );
   }
 
-  const frozen = locked || busy || paused || reloading;
+  const frozen = locked || busy || paused || reloading || !!p.readOnlyPreview;
   const sides = orderSides(t.sizes);
   const real = !!t.sizes.real;
   const paired = !!(t.sizes.before && t.sizes.after);
@@ -1508,6 +1539,17 @@ export function Editor(p: Props) {
                 <span>{tr("reviewApproveBtn")}</span>
               </button>
             </div>
+          </div>
+        )}
+
+        {activeOthers.length > 0 && (
+          <div className="presence-banner" role="status" aria-live="polite">
+            <AlertCircle size={14} aria-hidden="true" />
+            <span>
+              Đang có người khác mở mẫu này:{" "}
+              <strong>{activeOthers.join(", ")}</strong> — lưu cẩn thận tránh
+              xung đột phiên bản.
+            </span>
           </div>
         )}
 

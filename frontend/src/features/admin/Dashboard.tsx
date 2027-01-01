@@ -21,7 +21,19 @@ import {
 
 import { ExportImportModal } from "../projects/ExportImportModal";
 
-import { type ProjectSummary } from "../projects/types";
+import { ProjectCardsView, TrashView } from "../projects/ProjectCardsView";
+
+import { DatasetGallery } from "../projects/DatasetGallery";
+
+import {
+  type GalleryCard,
+  type ProjectSummary,
+  type TrashedSample,
+} from "../projects/types";
+
+import { CommandPalette, type CommandItem, useProUi } from "../../shared/ProUi";
+
+import { Editor } from "../editor/Editor";
 
 import { Brand } from "../../shared/Brand";
 
@@ -34,6 +46,13 @@ import {
   Users,
   UserPlus,
   FolderPlus,
+  FolderKanban,
+  LayoutGrid,
+  Table2,
+  Eye,
+  Pencil,
+  ArrowLeft,
+  Command as CommandIcon,
   Settings,
   Upload,
   Download,
@@ -120,7 +139,24 @@ const roles: Record<string, string> = {
 export function Dashboard() {
   const { theme } = useThemeMode();
   const { lang } = useLocale();
-  const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const { toast, confirm: confirmDialog } = useProUi();
+  const [navSection, setNavSection] = useState<
+    "workspace" | "projects" | "trash"
+  >("workspace");
+  const [datasetView, setDatasetView] = useState<"table" | "gallery">("table");
+  const [galleryCards, setGalleryCards] = useState<GalleryCard[]>([]);
+  const [galleryLoading, setGalleryLoading] = useState(false);
+  const [galleryClassFilter, setGalleryClassFilter] = useState("");
+  const [trashedSamples, setTrashedSamples] = useState<TrashedSample[]>([]);
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [adminEditorKey, setAdminEditorKey] = useState("");
+  const [adminEditMode, setAdminEditMode] = useState(false);
+  const [adminInspector, setAdminInspector] = useState(true);
+  const adminFlush = useRef<() => Promise<boolean>>(async () => true);
+
+  const [allProjects, setAllProjects] = useState<ProjectSummary[]>([]);
+  const projects = allProjects.filter((p) => !p.deleted_at);
+  const trashedProjects = allProjects.filter((p) => !!p.deleted_at);
   const [activeProjectId, setActiveProjectId] = useState(() =>
     getActiveProject(),
   );
@@ -166,18 +202,106 @@ export function Dashboard() {
       overrideProjectId !== undefined ? overrideProjectId : getActiveProject();
     const [teamRes, projList] = await Promise.all([
       request("team", undefined, { project: pid }),
-      request("projects", undefined, { project: "" }).catch(() => null),
+      request("projects?include_deleted=true", undefined, {
+        project: "",
+      }).catch(() => null),
     ]);
     R(teamRes.rows);
     U(teamRes.members);
     setWorkflow(teamRes.workflow || "two_step");
-    if (teamRes.project) {
-      setActiveProjectId(teamRes.project);
+    const resolvedPid = teamRes.project || "";
+    setActiveProjectId(resolvedPid);
+    if (resolvedPid && resolvedPid !== pid) {
+      setActiveProject(resolvedPid);
     }
     if (Array.isArray(projList)) {
-      setProjects(projList);
+      setAllProjects(projList);
+    }
+    if (resolvedPid) {
+      if (datasetView === "gallery") {
+        setGalleryLoading(true);
+        void request(
+          `projects/${encodeURIComponent(resolvedPid)}/gallery`,
+          undefined,
+          {
+            project: "",
+          },
+        )
+          .then((res: { cards?: GalleryCard[] }) => {
+            if (Array.isArray(res?.cards)) setGalleryCards(res.cards);
+          })
+          .catch(() => {})
+          .finally(() => setGalleryLoading(false));
+      }
+      if (navSection === "trash") {
+        void request(
+          `projects/${encodeURIComponent(resolvedPid)}/trash/samples`,
+          undefined,
+          { project: "" },
+        )
+          .then((list: TrashedSample[]) => {
+            if (Array.isArray(list)) setTrashedSamples(list);
+          })
+          .catch(() => setTrashedSamples([]));
+      }
     }
   };
+
+  function notify(message: string) {
+    N(message);
+    toast(message, "ok");
+  }
+
+  useEffect(() => {
+    if (datasetView !== "gallery" || !activeProjectId) return;
+    let live = true;
+    setGalleryLoading(true);
+    void request(
+      `projects/${encodeURIComponent(activeProjectId)}/gallery`,
+      undefined,
+      { project: "" },
+    )
+      .then((res: { cards?: GalleryCard[] }) => {
+        if (live && Array.isArray(res?.cards)) setGalleryCards(res.cards);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (live) setGalleryLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [datasetView, activeProjectId, rows.length]);
+
+  useEffect(() => {
+    if (navSection !== "trash" || !activeProjectId) return;
+    let live = true;
+    void request(
+      `projects/${encodeURIComponent(activeProjectId)}/trash/samples`,
+      undefined,
+      { project: "" },
+    )
+      .then((list: TrashedSample[]) => {
+        if (live && Array.isArray(list)) setTrashedSamples(list);
+      })
+      .catch(() => {
+        if (live) setTrashedSamples([]);
+      });
+    return () => {
+      live = false;
+    };
+  }, [navSection, activeProjectId]);
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdOpen((v) => !v);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   function handleSwitchProject(nextId: string) {
     setActiveProject(nextId);
@@ -290,6 +414,111 @@ export function Dashboard() {
   const isSingleWorkflow = workflow === "single";
   const activeProjectObj =
     projects.find((p) => p.id === activeProjectId) || projects[0] || null;
+  const trashBadgeCount = trashedProjects.length + trashedSamples.length;
+  const commandItems: CommandItem[] = [
+    {
+      id: "nav-workspace",
+      group: lang === "en" ? "Navigate" : "Điều hướng",
+      label: lang === "en" ? "Active workspace" : "Không gian dự án hiện tại",
+      icon: <Table2 size={14} />,
+      run: () => {
+        setAdminEditorKey("");
+        setNavSection("workspace");
+      },
+    },
+    {
+      id: "nav-projects",
+      group: lang === "en" ? "Navigate" : "Điều hướng",
+      label: lang === "en" ? "All projects (Cards)" : "Tất cả dự án (Thẻ)",
+      icon: <FolderKanban size={14} />,
+      run: () => {
+        setAdminEditorKey("");
+        setNavSection("projects");
+      },
+    },
+    {
+      id: "nav-trash",
+      group: lang === "en" ? "Navigate" : "Điều hướng",
+      label:
+        lang === "en"
+          ? `Trash & Recovery (${trashBadgeCount})`
+          : `Thùng rác & Khôi phục (${trashBadgeCount})`,
+      icon: <Trash2 size={14} />,
+      run: () => {
+        setAdminEditorKey("");
+        setNavSection("trash");
+      },
+    },
+    {
+      id: "act-new-project",
+      group: lang === "en" ? "Actions" : "Thao tác",
+      label: lang === "en" ? "Create new project" : "Tạo dự án mới",
+      icon: <FolderPlus size={14} />,
+      run: () => setCreateProjOpen(true),
+    },
+    ...(activeProjectObj
+      ? [
+          {
+            id: "act-settings",
+            group: lang === "en" ? "Actions" : "Thao tác",
+            label:
+              lang === "en" ? "Project settings" : "Cài đặt dự án hiện tại",
+            icon: <Settings size={14} />,
+            run: () => setSettingsOpen(true),
+          },
+          {
+            id: "act-export",
+            group: lang === "en" ? "Actions" : "Thao tác",
+            label:
+              lang === "en"
+                ? "Export YOLO / COCO / VOC / CSV & AI"
+                : "Xuất chuẩn CV & Gợi ý AI",
+            icon: <Download size={14} />,
+            run: () => setExportOpen(true),
+          },
+          {
+            id: "act-toggle-gallery",
+            group: lang === "en" ? "View" : "Hiển thị",
+            label:
+              datasetView === "table"
+                ? lang === "en"
+                  ? "Switch to Thumbnail Gallery"
+                  : "Chuyển sang Lưới ảnh Thumbnail"
+                : lang === "en"
+                  ? "Switch to Table View"
+                  : "Chuyển sang Bảng phân công",
+            icon: <LayoutGrid size={14} />,
+            run: () => {
+              setNavSection("workspace");
+              setDatasetView((v) => (v === "table" ? "gallery" : "table"));
+            },
+          },
+        ]
+      : []),
+    ...projects.map((p) => ({
+      id: "proj-" + p.id,
+      group: lang === "en" ? "Projects" : "Dự án",
+      label: p.name,
+      hint: `${p.completed_count}/${p.sample_count}`,
+      icon: <FolderKanban size={14} />,
+      run: () => {
+        setAdminEditorKey("");
+        handleSwitchProject(p.id);
+        setNavSection("workspace");
+      },
+    })),
+    ...rows.slice(0, 60).map((r) => ({
+      id: "sample-" + r.id,
+      group: lang === "en" ? "Samples" : "Mẫu ảnh",
+      label: r.id,
+      hint: r.a ? `${r.a}${r.b ? " · " + r.b : ""}` : "Chưa giao",
+      icon: <Eye size={14} />,
+      run: () => {
+        setAdminEditMode(false);
+        setAdminEditorKey(r.id);
+      },
+    })),
+  ];
   const second = members.filter(
     (m) =>
       m.name !== a &&
@@ -483,6 +712,19 @@ export function Dashboard() {
             <FolderPlus size={14} aria-hidden="true" />
             <span>{lang === "en" ? "New project" : "Dự án mới"}</span>
           </button>
+          <button
+            type="button"
+            className="desk-btn desk-cmd-btn"
+            title={
+              lang === "en"
+                ? "Quick search & commands (Ctrl+K)"
+                : "Tìm nhanh & lệnh (Ctrl+K)"
+            }
+            onClick={() => setCmdOpen(true)}
+          >
+            <CommandIcon size={13} aria-hidden="true" />
+            <kbd>Ctrl+K</kbd>
+          </button>
 
           <div className="desk-summary">
             {requestedCount > 0 && (
@@ -633,870 +875,1321 @@ export function Dashboard() {
         )}
       </div>
 
-      <div className="desk admin-main">
-        <div className="split">
-          <section className="people">
-            <div className="people-head">
-              <h3>
-                <Users size={15} /> Thành viên · {members.length}
-              </h3>
-              <span className="people-meta">{activeMembers} sẵn sàng</span>
+      {adminEditorKey && activeProjectObj ? (
+        <div className="admin-direct-editor">
+          <div className="admin-direct-bar">
+            <button
+              type="button"
+              className="desk-tool-pill"
+              onClick={async () => {
+                if (adminEditMode) {
+                  await adminFlush.current().catch(() => {});
+                }
+                setAdminEditorKey("");
+                void refresh().catch(() => {});
+              }}
+            >
+              <ArrowLeft size={13} aria-hidden="true" />
+              <span>
+                {lang === "en" ? "Back to workspace" : "Quay lại quản trị"}
+              </span>
+            </button>
+            <span className="admin-direct-title">
+              <strong>{activeProjectObj.name}</strong> ·{" "}
+              <code>{adminEditorKey}</code>
+            </span>
+            <div
+              className="admin-direct-mode"
+              role="group"
+              aria-label="Chế độ mở mẫu"
+            >
+              <button
+                type="button"
+                className={
+                  "pair-view-btn" + (!adminEditMode ? " is-active" : "")
+                }
+                onClick={() => setAdminEditMode(false)}
+              >
+                <Eye size={13} aria-hidden="true" />
+                <span>{lang === "en" ? "Preview" : "Xem trước"}</span>
+              </button>
+              <button
+                type="button"
+                className={
+                  "pair-view-btn" + (adminEditMode ? " is-active" : "")
+                }
+                onClick={() => setAdminEditMode(true)}
+              >
+                <Pencil size={13} aria-hidden="true" />
+                <span>
+                  {lang === "en" ? "Direct Edit" : "Gán / Sửa trực tiếp"}
+                </span>
+              </button>
             </div>
+          </div>
+          <div className="admin-direct-stage">
+            <Editor
+              key={activeProjectObj.id + ":" + adminEditorKey}
+              current={adminEditorKey}
+              project={activeProjectObj.id}
+              right={adminInspector}
+              left={false}
+              modalOpen={cmdOpen}
+              fullscreen={false}
+              toggleFullscreen={() => {}}
+              idx={Math.max(
+                0,
+                rows.findIndex((r) => r.id === adminEditorKey),
+              )}
+              total={rows.length}
+              flush={adminFlush}
+              toggle={() => {}}
+              inspector={() => setAdminInspector((v) => !v)}
+              prev={() => {
+                const i = rows.findIndex((r) => r.id === adminEditorKey);
+                if (i > 0) setAdminEditorKey(rows[i - 1].id);
+              }}
+              next={() => {
+                const i = rows.findIndex((r) => r.id === adminEditorKey);
+                if (i >= 0 && i < rows.length - 1)
+                  setAdminEditorKey(rows[i + 1].id);
+              }}
+              done={async () => {
+                notify(`Đã nộp mẫu ${adminEditorKey}.`);
+                const i = rows.findIndex((r) => r.id === adminEditorKey);
+                if (i >= 0 && i < rows.length - 1) {
+                  setAdminEditorKey(rows[i + 1].id);
+                } else {
+                  setAdminEditorKey("");
+                  await refresh();
+                }
+              }}
+              onWorkflowDone={async () => {
+                await refresh();
+                return true;
+              }}
+              readOnlyPreview={!adminEditMode}
+            />
+          </div>
+        </div>
+      ) : (
+        <div className="admin-body-shell">
+          <nav className="admin-rail" aria-label="Điều hướng chính">
+            <button
+              type="button"
+              className={
+                "admin-rail-btn" +
+                (navSection === "workspace" ? " is-active" : "")
+              }
+              onClick={() => setNavSection("workspace")}
+            >
+              <Table2 size={15} aria-hidden="true" />
+              <span>{lang === "en" ? "Workspace" : "Không gian"}</span>
+            </button>
+            <button
+              type="button"
+              className={
+                "admin-rail-btn" +
+                (navSection === "projects" ? " is-active" : "")
+              }
+              onClick={() => setNavSection("projects")}
+            >
+              <FolderKanban size={15} aria-hidden="true" />
+              <span>{lang === "en" ? "Projects" : "Dự án"}</span>
+              <span className="admin-rail-badge">{projects.length}</span>
+            </button>
+            <button
+              type="button"
+              className={
+                "admin-rail-btn" + (navSection === "trash" ? " is-active" : "")
+              }
+              onClick={() => setNavSection("trash")}
+            >
+              <Trash2 size={15} aria-hidden="true" />
+              <span>{lang === "en" ? "Trash" : "Thùng rác"}</span>
+              {trashBadgeCount > 0 && (
+                <span className="admin-rail-badge is-warn">
+                  {trashBadgeCount}
+                </span>
+              )}
+            </button>
+          </nav>
 
-            <details className="invite-box" ref={inviteBoxRef}>
-              <summary>
-                <UserPlus size={14} />
-                <span>Mời thành viên</span>
-                <ChevronRight size={14} className="chevron" />
-              </summary>
-              <div className="invite-body">
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const form = e.currentTarget;
-                    const values = Object.fromEntries(
-                      new FormData(form),
-                    ) as Record<string, string>;
-                    void issueInvites(
-                      values.name ?? "",
-                      values.role ?? "both",
-                      form,
+          <div className="desk admin-main">
+            {navSection === "projects" ? (
+              <ProjectCardsView
+                projects={projects}
+                activeId={activeProjectId}
+                onSelect={(pid) => {
+                  handleSwitchProject(pid);
+                  setNavSection("workspace");
+                }}
+                onCreate={() => setCreateProjOpen(true)}
+                onOpenSettings={(pid) => {
+                  handleSwitchProject(pid);
+                  setSettingsOpen(true);
+                }}
+                onOpenExport={(pid) => {
+                  handleSwitchProject(pid);
+                  setExportOpen(true);
+                }}
+                onTrash={async (proj) => {
+                  const ok = await confirmDialog({
+                    title:
+                      lang === "en"
+                        ? `Move "${proj.name}" to Trash?`
+                        : `Đưa "${proj.name}" vào Thùng rác?`,
+                    message:
+                      lang === "en"
+                        ? "You can restore this project anytime from the Trash tab."
+                        : "Dự án sẽ được xóa mềm vào Thùng rác và có thể khôi phục lại bất cứ lúc nào.",
+                    confirmLabel:
+                      lang === "en" ? "Move to Trash" : "Đưa vào thùng rác",
+                    danger: true,
+                  });
+                  if (!ok) return;
+                  void run(async () => {
+                    await request(
+                      `projects/${encodeURIComponent(proj.id)}`,
+                      undefined,
+                      { method: "DELETE" },
                     );
-                  }}
-                >
-                  <input
-                    name="name"
-                    aria-label="Tên tài khoản mời"
-                    placeholder="Tên tài khoản (nhiều người cách bằng dấu phẩy)"
-                    required
-                    minLength={2}
-                    maxLength={512}
-                  />
-                  <select aria-label="Vai trò" name="role">
-                    {Object.entries(roles).map(([k, v]) => (
-                      <option key={k} value={k}>
-                        {v}
-                      </option>
-                    ))}
-                  </select>
-                  <Button disabled={busy} variant="soft" size="2" type="submit">
-                    <Link2 size={14} />
-                    Tạo link mời
-                  </Button>
-                </form>
+                    if (proj.id === activeProjectId) {
+                      const nextProj = projects.find((x) => x.id !== proj.id);
+                      setActiveProject(nextProj ? nextProj.id : "");
+                      setActiveProjectId(nextProj ? nextProj.id : "");
+                    }
+                    notify(`Đã chuyển "${proj.name}" vào Thùng rác.`);
+                  });
+                }}
+              />
+            ) : navSection === "trash" ? (
+              <TrashView
+                trashedProjects={trashedProjects}
+                activeProject={activeProjectObj}
+                trashedSamples={trashedSamples}
+                busy={busy}
+                onRestoreProject={(proj) => {
+                  void run(async () => {
+                    await request(
+                      `projects/${encodeURIComponent(proj.id)}/restore`,
+                      {},
+                    );
+                    notify(`Đã khôi phục dự án "${proj.name}".`);
+                  });
+                }}
+                onPurgeProject={async (proj) => {
+                  const ok = await confirmDialog({
+                    title:
+                      lang === "en"
+                        ? `Permanently delete "${proj.name}"?`
+                        : `Xóa vĩnh viễn "${proj.name}"?`,
+                    message:
+                      lang === "en"
+                        ? "This permanently deletes all database records and unreferenced image files."
+                        : "Thao tác này xóa cứng toàn bộ dữ liệu trong DB và dọn các tệp ảnh không còn dự án nào dùng.",
+                    confirmLabel:
+                      lang === "en" ? "Delete forever" : "Xóa vĩnh viễn",
+                    danger: true,
+                    requireText: proj.name,
+                  });
+                  if (!ok) return;
+                  void run(async () => {
+                    await request(
+                      `projects/${encodeURIComponent(proj.id)}?permanent=true`,
+                      undefined,
+                      { method: "DELETE" },
+                    );
+                    notify(`Đã xóa vĩnh viễn dự án "${proj.name}".`);
+                  });
+                }}
+                onRestoreSample={(sampleId) => {
+                  if (!activeProjectObj) return;
+                  void run(async () => {
+                    await request(
+                      `projects/${encodeURIComponent(activeProjectObj.id)}/samples/restore`,
+                      { keys: [sampleId] },
+                    );
+                    notify(`Đã khôi phục mẫu ${sampleId}.`);
+                  });
+                }}
+                onPurgeSample={async (sampleId) => {
+                  if (!activeProjectObj) return;
+                  const ok = await confirmDialog({
+                    title:
+                      lang === "en"
+                        ? `Permanently delete sample "${sampleId}"?`
+                        : `Xóa vĩnh viễn mẫu "${sampleId}"?`,
+                    message:
+                      lang === "en"
+                        ? "This permanently removes the sample, assignments, and unreferenced image file."
+                        : "Xóa cứng mẫu ảnh, lịch sử gán nhãn và dọn file ảnh không còn dùng.",
+                    confirmLabel:
+                      lang === "en" ? "Delete forever" : "Xóa vĩnh viễn",
+                    danger: true,
+                  });
+                  if (!ok) return;
+                  void run(async () => {
+                    await request(
+                      `projects/${encodeURIComponent(activeProjectObj.id)}/samples/${encodeURIComponent(sampleId)}?permanent=true`,
+                      undefined,
+                      { method: "DELETE" },
+                    );
+                    notify(`Đã xóa vĩnh viễn mẫu ${sampleId}.`);
+                  });
+                }}
+              />
+            ) : (
+              <div className="split">
+                <section className="people">
+                  <div className="people-head">
+                    <h3>
+                      <Users size={15} /> Thành viên · {members.length}
+                    </h3>
+                    <span className="people-meta">
+                      {activeMembers} sẵn sàng
+                    </span>
+                  </div>
 
-                {invites.length > 0 && (
-                  <div className="ticket">
-                    <div className="ticket-head">
-                      <span>
-                        Link mời dùng 1 lần · 24 giờ
-                        {invites.length > 1 ? ` (${invites.length} người)` : ""}
-                      </span>
-                      <button
-                        type="button"
-                        className="ticket-btn"
-                        onClick={() => setInvites([])}
+                  <details className="invite-box" ref={inviteBoxRef}>
+                    <summary>
+                      <UserPlus size={14} />
+                      <span>Mời thành viên</span>
+                      <ChevronRight size={14} className="chevron" />
+                    </summary>
+                    <div className="invite-body">
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const form = e.currentTarget;
+                          const values = Object.fromEntries(
+                            new FormData(form),
+                          ) as Record<string, string>;
+                          void issueInvites(
+                            values.name ?? "",
+                            values.role ?? "both",
+                            form,
+                          );
+                        }}
                       >
-                        Ẩn mã
-                      </button>
-                    </div>
-                    <div className="ticket-list">
-                      {invites.map((item) => {
-                        const link = buildInviteLink(item.name, item.code);
-                        const message = buildInviteMessage(
-                          item.name,
-                          item.code,
-                        );
-                        const linkKey = "link:" + item.name;
-                        const msgKey = "msg:" + item.name;
-                        return (
-                          <div key={item.name} className="ticket-item">
-                            <div className="ticket-item-head">
-                              <strong className="ticket-name">
-                                {item.name}
-                              </strong>
-                              <span
-                                className="ticket-link-preview"
-                                title={link}
-                              >
-                                {link}
-                              </span>
-                            </div>
+                        <input
+                          name="name"
+                          aria-label="Tên tài khoản mời"
+                          placeholder="Tên tài khoản (nhiều người cách bằng dấu phẩy)"
+                          required
+                          minLength={2}
+                          maxLength={512}
+                        />
+                        <select aria-label="Vai trò" name="role">
+                          {Object.entries(roles).map(([k, v]) => (
+                            <option key={k} value={k}>
+                              {v}
+                            </option>
+                          ))}
+                        </select>
+                        <Button
+                          disabled={busy}
+                          variant="soft"
+                          size="2"
+                          type="submit"
+                        >
+                          <Link2 size={14} />
+                          Tạo link mời
+                        </Button>
+                      </form>
+
+                      {invites.length > 0 && (
+                        <div className="ticket">
+                          <div className="ticket-head">
+                            <span>
+                              Link mời dùng 1 lần · 24 giờ
+                              {invites.length > 1
+                                ? ` (${invites.length} người)`
+                                : ""}
+                            </span>
+                            <button
+                              type="button"
+                              className="ticket-btn"
+                              onClick={() => setInvites([])}
+                            >
+                              Ẩn mã
+                            </button>
+                          </div>
+                          <div className="ticket-list">
+                            {invites.map((item) => {
+                              const link = buildInviteLink(
+                                item.name,
+                                item.code,
+                              );
+                              const message = buildInviteMessage(
+                                item.name,
+                                item.code,
+                              );
+                              const linkKey = "link:" + item.name;
+                              const msgKey = "msg:" + item.name;
+                              return (
+                                <div key={item.name} className="ticket-item">
+                                  <div className="ticket-item-head">
+                                    <strong className="ticket-name">
+                                      {item.name}
+                                    </strong>
+                                    <span
+                                      className="ticket-link-preview"
+                                      title={link}
+                                    >
+                                      {link}
+                                    </span>
+                                  </div>
+                                  <div className="ticket-actions">
+                                    <button
+                                      type="button"
+                                      className="ticket-btn ticket-btn-primary"
+                                      onClick={() =>
+                                        copyInviteText(linkKey, link)
+                                      }
+                                    >
+                                      {copiedKey === linkKey ? (
+                                        <Check size={12} />
+                                      ) : (
+                                        <Link2 size={12} />
+                                      )}
+                                      <span>
+                                        {copiedKey === linkKey
+                                          ? "Đã chép link"
+                                          : "Chép link mời"}
+                                      </span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="ticket-btn"
+                                      onClick={() =>
+                                        copyInviteText(msgKey, message)
+                                      }
+                                      title="Sao chép tin nhắn kèm hướng dẫn gửi qua Zalo/Messenger"
+                                    >
+                                      {copiedKey === msgKey ? (
+                                        <Check size={12} />
+                                      ) : (
+                                        <MessageSquare size={12} />
+                                      )}
+                                      <span>
+                                        {copiedKey === msgKey
+                                          ? "Đã chép"
+                                          : "Chép tin nhắn"}
+                                      </span>
+                                    </button>
+                                  </div>
+                                  <code title="Mã dự phòng khi nhập thủ công">
+                                    {item.name} / {item.code}
+                                  </code>
+                                </div>
+                              );
+                            })}
+                          </div>
+                          {invites.length > 1 && (
                             <div className="ticket-actions">
                               <button
                                 type="button"
-                                className="ticket-btn ticket-btn-primary"
-                                onClick={() => copyInviteText(linkKey, link)}
-                              >
-                                {copiedKey === linkKey ? (
-                                  <Check size={12} />
-                                ) : (
-                                  <Link2 size={12} />
-                                )}
-                                <span>
-                                  {copiedKey === linkKey
-                                    ? "Đã chép link"
-                                    : "Chép link mời"}
-                                </span>
-                              </button>
-                              <button
-                                type="button"
                                 className="ticket-btn"
-                                onClick={() => copyInviteText(msgKey, message)}
-                                title="Sao chép tin nhắn kèm hướng dẫn gửi qua Zalo/Messenger"
+                                onClick={() =>
+                                  copyInviteText(
+                                    "all",
+                                    invites
+                                      .map((item) =>
+                                        buildInviteMessage(
+                                          item.name,
+                                          item.code,
+                                        ),
+                                      )
+                                      .join("\n\n"),
+                                  )
+                                }
                               >
-                                {copiedKey === msgKey ? (
+                                {copiedKey === "all" ? (
                                   <Check size={12} />
                                 ) : (
-                                  <MessageSquare size={12} />
+                                  <Copy size={12} />
                                 )}
                                 <span>
-                                  {copiedKey === msgKey
-                                    ? "Đã chép"
-                                    : "Chép tin nhắn"}
+                                  {copiedKey === "all"
+                                    ? "Đã chép tất cả"
+                                    : "Chép tất cả tin nhắn"}
                                 </span>
                               </button>
                             </div>
-                            <code title="Mã dự phòng khi nhập thủ công">
-                              {item.name} / {item.code}
-                            </code>
-                          </div>
-                        );
-                      })}
-                    </div>
-                    {invites.length > 1 && (
-                      <div className="ticket-actions">
-                        <button
-                          type="button"
-                          className="ticket-btn"
-                          onClick={() =>
-                            copyInviteText(
-                              "all",
-                              invites
-                                .map((item) =>
-                                  buildInviteMessage(item.name, item.code),
-                                )
-                                .join("\n\n"),
-                            )
-                          }
-                        >
-                          {copiedKey === "all" ? (
-                            <Check size={12} />
-                          ) : (
-                            <Copy size={12} />
                           )}
-                          <span>
-                            {copiedKey === "all"
-                              ? "Đã chép tất cả"
-                              : "Chép tất cả tin nhắn"}
-                          </span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            </details>
-
-            <div className="people-list">
-              {!loaded && !members.length ? (
-                <div className="people-empty">
-                  Đang tải danh sách thành viên…
-                </div>
-              ) : !members.length ? (
-                <div className="people-empty">
-                  Chưa có thành viên. Mở mục Mời thành viên để cấp mã kích hoạt.
-                </div>
-              ) : (
-                memberLoads.map(({ member: m, total, done, remaining }) => {
-                  const statusClass = !m.active
-                    ? "is-locked"
-                    : !m.joined
-                      ? "is-pending"
-                      : "";
-                  const pct = total ? Math.round((100 * done) / total) : 0;
-                  const shareWidth = total ? (total / maxMemberLoad) * 100 : 0;
-                  return (
-                    <div
-                      key={m.name}
-                      className={"person" + (!m.active ? " is-locked" : "")}
-                    >
-                      <div className="person-top">
-                        <span
-                          className={"person-dot " + statusClass}
-                          aria-hidden="true"
-                        />
-                        <span className="person-name">{m.name}</span>
-                        {remaining > 0 ? (
-                          <span
-                            className="person-rem"
-                            title={`${remaining} mẫu chưa hoàn tất`}
-                          >
-                            còn {remaining}
-                          </span>
-                        ) : m.active && m.joined && total === 0 ? (
-                          <span className="person-idle">Trống</span>
-                        ) : null}
-                        <span className="person-load">
-                          {done}/{total}
-                        </span>
-                      </div>
-                      <div
-                        className="person-load-bar"
-                        role="progressbar"
-                        aria-valuenow={pct}
-                        aria-valuemin={0}
-                        aria-valuemax={100}
-                        aria-label={`Tiến độ của ${m.name}: ${done}/${total} mẫu`}
-                        title={`Đã xong ${done}/${total} mẫu${
-                          remaining > 0 ? ` · Còn ${remaining}` : ""
-                        }`}
-                      >
-                        {total > 0 && (
-                          <div
-                            className="person-load-assigned"
-                            style={{ width: `${shareWidth}%` }}
-                          >
-                            <div
-                              className="person-load-done"
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
-                        )}
-                      </div>
-                      <div className="person-sub">
-                        {!m.joined ? (
-                          <span className={"person-role " + statusClass}>
-                            Chờ kích hoạt
-                          </span>
-                        ) : (
-                          <select
-                            className="person-role-select"
-                            aria-label={`Vai trò của ${m.name}`}
-                            disabled={busy}
-                            value={m.role}
-                            onChange={(e) => {
-                              const nextRole = e.target.value;
-                              void run(async () => {
-                                await request(
-                                  "members/" + encodeURIComponent(m.name),
-                                  { role: nextRole },
-                                  { method: "PATCH" },
-                                );
-                                N(
-                                  `Đã đổi vai trò của ${m.name} thành ${roles[nextRole]}.`,
-                                );
-                              });
-                            }}
-                          >
-                            {Object.entries(roles).map(([k, v]) => (
-                              <option key={k} value={k}>
-                                {v}
-                              </option>
-                            ))}
-                          </select>
-                        )}
-                        {!m.active && (
-                          <span className="person-locked-tag">Đã khóa</span>
-                        )}
-                        <button
-                          type="button"
-                          className="person-toggle"
-                          disabled={busy}
-                          onClick={() => {
-                            if (
-                              confirm(
-                                (m.active ? "Khóa " : "Mở khóa ") +
-                                  m.name +
-                                  "?",
-                              )
-                            ) {
-                              void run(async () => {
-                                await request(
-                                  "members/" + m.name + "/toggle",
-                                  {},
-                                );
-                              });
-                            }
-                          }}
-                        >
-                          {m.active ? "Khóa" : "Mở khóa"}
-                        </button>
-                        {m.active && !m.joined && (
-                          <button
-                            type="button"
-                            className="person-toggle person-resend"
-                            disabled={busy}
-                            title={`Tạo lại link mời mới (24 giờ) cho ${m.name}`}
-                            onClick={() => {
-                              void issueInvites(m.name, m.role);
-                            }}
-                          >
-                            <Link2 size={11} aria-hidden="true" />
-                            <span>Gửi lại link</span>
-                          </button>
-                        )}
-                        {m.active && m.joined && (
-                          <Recovery name={m.name} request={request} />
-                        )}
-                        <button
-                          type="button"
-                          className="person-toggle person-delete"
-                          disabled={busy}
-                          aria-label={`Xóa thành viên ${m.name}`}
-                          title={`Xóa thành viên ${m.name}`}
-                          onClick={() => {
-                            if (
-                              confirm(
-                                `Xóa vĩnh viễn thành viên "${m.name}"? (Chỉ xóa được nếu chưa có phân công/bài nộp.)`,
-                              )
-                            ) {
-                              void run(async () => {
-                                await request(
-                                  "members/" + encodeURIComponent(m.name),
-                                  undefined,
-                                  { method: "DELETE" },
-                                );
-                                N(`Đã xóa thành viên ${m.name}.`);
-                              });
-                            }
-                          }}
-                        >
-                          <Trash2 size={11} aria-hidden="true" />
-                        </button>
-                      </div>
+                        </div>
+                      )}
                     </div>
-                  );
-                })
-              )}
-            </div>
-          </section>
+                  </details>
 
-          <section className="work">
-            <div className="work-toolbar">
-              <div className="work-title">
-                <h1>Phân công</h1>
-                <small>
-                  {finished}/{rows.length} đủ hai lượt
-                  {requestedCount > 0 ? (
-                    <span className="work-req-count">
-                      {" "}
-                      · {requestedCount} yêu cầu mở khóa
-                    </span>
-                  ) : null}
-                  {visible.length !== rows.length
-                    ? ` · Hiển thị ${visible.length}`
-                    : ""}
-                </small>
-              </div>
-              <div className="work-controls">
-                <div className="work-search">
-                  <Search aria-hidden="true" />
-                  <input
-                    placeholder="Tìm mã ảnh…"
-                    aria-label="Tìm mã ảnh"
-                    value={query}
-                    onChange={(e) => {
-                      Q(e.target.value);
-                      S({});
-                    }}
-                  />
-                  {query && (
-                    <button
-                      type="button"
-                      className="work-search-clear"
-                      aria-label="Xóa từ khóa tìm kiếm"
-                      onClick={() => {
-                        Q("");
-                        S({});
-                      }}
-                    >
-                      <X size={12} aria-hidden="true" />
-                    </button>
-                  )}
-                </div>
-                <select
-                  aria-label="Lọc trạng thái phân công"
-                  value={filter}
-                  onChange={(e) => {
-                    F(e.target.value);
-                    S({});
-                  }}
-                >
-                  <option value="all">Tất cả</option>
-                  <option value="free">Chưa giao</option>
-                  <option value="independent">Độc lập</option>
-                  <option value="two">Hai bước</option>
-                  <option value="requested">Yêu cầu mở khóa</option>
-                </select>
-              </div>
-            </div>
-
-            {rows.length > 0 && (
-              <div className="work-status-strip">
-                <div
-                  className="work-dist-bar"
-                  role="progressbar"
-                  aria-valuenow={Math.round((finished / rows.length) * 100)}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-label={`Phân bố trạng thái phân công: ${finished}/${rows.length} đủ hai lượt`}
-                >
-                  {finished > 0 && (
-                    <span
-                      className="work-dist-seg is-done"
-                      style={{ width: `${(finished / rows.length) * 100}%` }}
-                    />
-                  )}
-                  {inProgressCount > 0 && (
-                    <span
-                      className="work-dist-seg is-active"
-                      style={{
-                        width: `${(inProgressCount / rows.length) * 100}%`,
-                      }}
-                    />
-                  )}
-                  {assignedCount > 0 && (
-                    <span
-                      className="work-dist-seg is-assigned"
-                      style={{
-                        width: `${(assignedCount / rows.length) * 100}%`,
-                      }}
-                    />
-                  )}
-                </div>
-                <div className="work-dist-legend">
-                  <span className="work-dist-item">
-                    <span
-                      className="work-dist-dot is-done"
-                      aria-hidden="true"
-                    />
-                    <span>Đủ hai lượt</span>
-                    <strong>{finished}</strong>
-                  </span>
-                  <span className="work-dist-item">
-                    <span
-                      className="work-dist-dot is-active"
-                      aria-hidden="true"
-                    />
-                    <span>Đang làm</span>
-                    <strong>{inProgressCount}</strong>
-                  </span>
-                  <span className="work-dist-item">
-                    <span
-                      className="work-dist-dot is-assigned"
-                      aria-hidden="true"
-                    />
-                    <span>Đã giao</span>
-                    <strong>{assignedCount}</strong>
-                  </span>
-                  <span className="work-dist-item">
-                    <span className="work-dist-dot" aria-hidden="true" />
-                    <span>Chưa giao</span>
-                    <strong>{unassignedCount}</strong>
-                  </span>
-                </div>
-              </div>
-            )}
-
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>
-                      <input
-                        aria-label="Chọn tất cả"
-                        type="checkbox"
-                        checked={
-                          !!available.length &&
-                          available.every((r) => r.id in selected)
-                        }
-                        onChange={(e) =>
-                          S(
-                            e.target.checked
-                              ? Object.fromEntries(
-                                  available.map((r) => [r.id, r.version]),
-                                )
-                              : {},
-                          )
-                        }
-                      />
-                    </th>
-                    <th>Mã ảnh</th>
-                    <th>Quy trình</th>
-                    <th>Người 1</th>
-                    <th>Người 2</th>
-                    <th>Trạng thái</th>
-                    <th>Thao tác</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visible.map((r, rowIndex) => {
-                    const isMarked = r.id in selected;
-                    const canTransfer =
-                      r.started &&
-                      r.finished.length < requiredFinishes &&
-                      unfinishedParticipants(r).length > 0;
-                    const rowIdCellId = `${rowIdPrefix}-${rowIndex}`;
-                    const isRowDone = r.finished.length >= requiredFinishes;
-                    const statusClass = isRowDone
-                      ? "is-done"
-                      : r.started
-                        ? "is-active"
-                        : r.a
-                          ? "is-assigned"
-                          : "";
-                    const statusText = isRowDone
-                      ? isSingleWorkflow
-                        ? "Hoàn tất"
-                        : "Đủ hai lượt"
-                      : r.started
-                        ? "Đang làm"
-                        : r.a
-                          ? "Đã giao"
-                          : "Chưa giao";
-                    return (
-                      <tr
-                        key={r.id}
-                        className={
-                          (isMarked ? "marked " : "") +
-                          (r.requested ? "is-requested " : "") +
-                          (!r.started && !busy ? "is-selectable" : "")
-                        }
-                        onClick={(e) => {
-                          if (
-                            (e.target as HTMLElement).closest("input, button")
-                          ) {
-                            return;
-                          }
-                          toggle(r);
-                        }}
-                      >
-                        <td>
-                          <input
-                            type="checkbox"
-                            aria-label={r.id}
-                            checked={isMarked}
-                            disabled={r.started || busy}
-                            onChange={() => toggle(r)}
-                          />
-                        </td>
-                        <td id={rowIdCellId} className="cell-id" title={r.id}>
-                          {r.id}
-                        </td>
-                        <td className="cell-mode">
-                          <span
-                            className={
-                              "mode-pill" +
-                              (r.mode === "independent"
-                                ? " is-independent"
-                                : " is-two")
-                            }
-                          >
-                            {isSingleWorkflow
-                              ? "Một bước"
-                              : r.mode === "independent"
-                                ? "Độc lập"
-                                : "Hai bước"}
-                          </span>
-                        </td>
-                        {[r.a, r.b].map((m, i) => {
-                          const isDoneAssignee = !!m && r.finished.includes(m);
+                  <div className="people-list">
+                    {!loaded && !members.length ? (
+                      <div className="people-empty">
+                        Đang tải danh sách thành viên…
+                      </div>
+                    ) : !members.length ? (
+                      <div className="people-empty">
+                        Chưa có thành viên. Mở mục Mời thành viên để cấp mã kích
+                        hoạt.
+                      </div>
+                    ) : (
+                      memberLoads.map(
+                        ({ member: m, total, done, remaining }) => {
+                          const statusClass = !m.active
+                            ? "is-locked"
+                            : !m.joined
+                              ? "is-pending"
+                              : "";
+                          const pct = total
+                            ? Math.round((100 * done) / total)
+                            : 0;
+                          const shareWidth = total
+                            ? (total / maxMemberLoad) * 100
+                            : 0;
                           return (
-                            <td
-                              key={i}
+                            <div
+                              key={m.name}
                               className={
-                                "cell-assignee" +
-                                (!m
-                                  ? " is-empty"
-                                  : isDoneAssignee
-                                    ? " is-done"
-                                    : "")
+                                "person" + (!m.active ? " is-locked" : "")
                               }
                             >
-                              {m || "—"}
-                              {isDoneAssignee && (
+                              <div className="person-top">
                                 <span
-                                  className="cell-check"
-                                  title="Đã nộp"
-                                  aria-label="Đã nộp"
-                                >
-                                  ✓
-                                </span>
-                              )}
-                            </td>
-                          );
-                        })}
-                        <td>
-                          <div className="row-status-stack">
-                            <span className={"row-status " + statusClass}>
-                              <span
-                                className="row-status-dot"
-                                aria-hidden="true"
-                              />
-                              {statusText}
-                            </span>
-                            {r.requested && (
-                              <span
-                                className="row-request-badge"
-                                title="Có yêu cầu mở khóa chờ xử lý"
-                              >
-                                <Bell size={11} aria-hidden="true" />
-                                <span>Yêu cầu mở khóa</span>
-                              </span>
-                            )}
-                          </div>
-                        </td>
-                        <td className="cell-action">
-                          <div className="cell-actions">
-                            {r.started ? (
-                              <>
-                                <button
-                                  type="button"
-                                  className={
-                                    "row-workflow-btn" +
-                                    (r.requested ? " is-requested" : "")
-                                  }
-                                  disabled={busy}
-                                  aria-haspopup="dialog"
-                                  aria-describedby={rowIdCellId}
-                                  title={`Quản lý phiên bản mẫu ${r.id}`}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    openWorkflow(r, e.currentTarget);
-                                  }}
-                                >
-                                  <History size={13} aria-hidden="true" />
-                                  <span>Phiên bản</span>
-                                </button>
-                                {canTransfer ? (
-                                  <button
-                                    type="button"
-                                    className="row-transfer-btn"
-                                    disabled={busy}
-                                    aria-haspopup="dialog"
-                                    aria-describedby={rowIdCellId}
-                                    title={`Chuyển giao mẫu ${r.id}`}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      openTransfer(r, e.currentTarget);
-                                    }}
+                                  className={"person-dot " + statusClass}
+                                  aria-hidden="true"
+                                />
+                                <span className="person-name">{m.name}</span>
+                                {remaining > 0 ? (
+                                  <span
+                                    className="person-rem"
+                                    title={`${remaining} mẫu chưa hoàn tất`}
                                   >
-                                    <ArrowLeftRight
-                                      size={13}
-                                      aria-hidden="true"
-                                    />
-                                    <span>Chuyển giao</span>
-                                  </button>
+                                    còn {remaining}
+                                  </span>
+                                ) : m.active && m.joined && total === 0 ? (
+                                  <span className="person-idle">Trống</span>
                                 ) : null}
-                              </>
-                            ) : null}
-                            {activeProjectObj &&
-                              !activeProjectObj.is_legacy && (
-                                <button
-                                  type="button"
-                                  className="row-delete-btn"
-                                  disabled={busy}
-                                  aria-label={`Xóa mẫu ${r.id}`}
-                                  title={`Xóa mẫu ${r.id} khỏi dự án`}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (
-                                      confirm(
-                                        `Xóa vĩnh viễn mẫu "${r.id}" (kèm phân công và bản nháp nếu có)?`,
-                                      )
-                                    ) {
+                                <span className="person-load">
+                                  {done}/{total}
+                                </span>
+                              </div>
+                              <div
+                                className="person-load-bar"
+                                role="progressbar"
+                                aria-valuenow={pct}
+                                aria-valuemin={0}
+                                aria-valuemax={100}
+                                aria-label={`Tiến độ của ${m.name}: ${done}/${total} mẫu`}
+                                title={`Đã xong ${done}/${total} mẫu${
+                                  remaining > 0 ? ` · Còn ${remaining}` : ""
+                                }`}
+                              >
+                                {total > 0 && (
+                                  <div
+                                    className="person-load-assigned"
+                                    style={{ width: `${shareWidth}%` }}
+                                  >
+                                    <div
+                                      className="person-load-done"
+                                      style={{ width: `${pct}%` }}
+                                    />
+                                  </div>
+                                )}
+                              </div>
+                              <div className="person-sub">
+                                {!m.joined ? (
+                                  <span
+                                    className={"person-role " + statusClass}
+                                  >
+                                    Chờ kích hoạt
+                                  </span>
+                                ) : (
+                                  <select
+                                    className="person-role-select"
+                                    aria-label={`Vai trò của ${m.name}`}
+                                    disabled={busy}
+                                    value={m.role}
+                                    onChange={(e) => {
+                                      const nextRole = e.target.value;
                                       void run(async () => {
                                         await request(
-                                          `projects/${encodeURIComponent(activeProjectObj.id)}/samples/${encodeURIComponent(r.id)}`,
-                                          undefined,
-                                          { method: "DELETE" },
+                                          "members/" +
+                                            encodeURIComponent(m.name),
+                                          { role: nextRole },
+                                          { method: "PATCH" },
                                         );
-                                        S({});
-                                        N(`Đã xóa mẫu ${r.id}.`);
+                                        N(
+                                          `Đã đổi vai trò của ${m.name} thành ${roles[nextRole]}.`,
+                                        );
+                                      });
+                                    }}
+                                  >
+                                    {Object.entries(roles).map(([k, v]) => (
+                                      <option key={k} value={k}>
+                                        {v}
+                                      </option>
+                                    ))}
+                                  </select>
+                                )}
+                                {!m.active && (
+                                  <span className="person-locked-tag">
+                                    Đã khóa
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  className="person-toggle"
+                                  disabled={busy}
+                                  onClick={async () => {
+                                    const ok = await confirmDialog({
+                                      title:
+                                        (m.active
+                                          ? "Khóa tài khoản "
+                                          : "Mở khóa ") +
+                                        m.name +
+                                        "?",
+                                      message: m.active
+                                        ? "Thành viên sẽ bị đăng xuất ngay và không thể đăng nhập cho tới khi được mở khóa."
+                                        : "Cho phép thành viên đăng nhập lại vào hệ thống.",
+                                      confirmLabel: m.active
+                                        ? "Khóa"
+                                        : "Mở khóa",
+                                      danger: m.active,
+                                    });
+                                    if (ok) {
+                                      void run(async () => {
+                                        await request(
+                                          "members/" + m.name + "/toggle",
+                                          {},
+                                        );
+                                        notify(
+                                          m.active
+                                            ? `Đã khóa tài khoản ${m.name}.`
+                                            : `Đã mở khóa ${m.name}.`,
+                                        );
                                       });
                                     }
                                   }}
                                 >
-                                  <Trash2 size={13} aria-hidden="true" />
+                                  {m.active ? "Khóa" : "Mở khóa"}
                                 </button>
-                              )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-
-              {!loaded && !rows.length ? (
-                <div className="table-empty">
-                  <Loader2 size={16} className="rp-spin" />
-                  <p>Đang tải danh sách phân công…</p>
-                </div>
-              ) : !visible.length ? (
-                <div className="table-empty">
-                  <p>Không có mẫu phù hợp.</p>
-                  {(query || filter !== "all") && (
-                    <button
-                      type="button"
-                      className="desk-btn"
-                      onClick={() => {
-                        Q("");
-                        F("all");
-                      }}
-                    >
-                      Xóa bộ lọc
-                    </button>
-                  )}
-                </div>
-              ) : null}
-            </div>
-
-            <div className="work-footer">
-              {chosen.length > 0 ? (
-                <div className="assign">
-                  <b className="assign-count">{chosen.length} mẫu</b>
-                  <button
-                    type="button"
-                    className="assign-clear"
-                    onClick={() => S({})}
-                  >
-                    Bỏ chọn
-                  </button>
-                  <select
-                    aria-label="Người 1"
-                    value={a}
-                    onChange={(e) => {
-                      A(e.target.value);
-                      B("");
-                    }}
-                  >
-                    <option value="">Người gán</option>
-                    {members
-                      .filter((m) => eligible(m, "annotator"))
-                      .map((m) => (
-                        <option key={m.name}>{m.name}</option>
-                      ))}
-                  </select>
-                  {!isSingleWorkflow && (
-                    <select
-                      aria-label="Người 2"
-                      value={b}
-                      onChange={(e) => B(e.target.value)}
-                    >
-                      <option value="">Người thứ hai</option>
-                      {second.map((m) => (
-                        <option key={m.name}>{m.name}</option>
-                      ))}
-                    </select>
-                  )}
-                  <Button
-                    size="2"
-                    disabled={busy || !chosen.length || !valid}
-                    onClick={() => {
-                      if (
-                        chosen.some((r) => r.a) &&
-                        !confirm(
-                          "Điều chuyển các mẫu đã giao nhưng chưa bắt đầu?",
-                        )
-                      ) {
-                        return;
-                      }
-                      void run(async () => {
-                        await request("assign", {
-                          keys: selected,
-                          a,
-                          b: isSingleWorkflow ? "" : b,
-                        });
-                        N(
-                          isSingleWorkflow
-                            ? "Đã giao " + chosen.length + " mẫu cho " + a
-                            : "Đã giao " +
-                                chosen.length +
-                                " mẫu cho " +
-                                a +
-                                " và " +
-                                b,
-                        );
-                        S({});
-                      });
-                    }}
-                  >
-                    <Send size={14} />
-                    Giao việc
-                  </Button>
-                  {chosen.some((r) => r.a && !r.started) && (
-                    <button
-                      type="button"
-                      className="assign-action-btn"
-                      disabled={busy}
-                      title="Gỡ phân công của các mẫu đã chọn (chưa bắt đầu)"
-                      onClick={() => {
-                        const assignedKeys = Object.fromEntries(
-                          chosen
-                            .filter((r) => r.a && !r.started)
-                            .map((r) => [r.id, r.version]),
-                        );
-                        const count = Object.keys(assignedKeys).length;
-                        if (
-                          !count ||
-                          !confirm(`Hủy phân công của ${count} mẫu đã giao?`)
-                        ) {
-                          return;
-                        }
-                        void run(async () => {
-                          await request("unassign", { keys: assignedKeys });
-                          N(`Đã hủy phân công ${count} mẫu.`);
-                          S({});
-                        });
-                      }}
-                    >
-                      <UserMinus size={13} aria-hidden="true" />
-                      <span>Hủy giao</span>
-                    </button>
-                  )}
-                  {activeProjectObj && !activeProjectObj.is_legacy && (
-                    <button
-                      type="button"
-                      className="assign-action-btn is-danger"
-                      disabled={busy}
-                      title="Xóa các mẫu ảnh đã chọn khỏi dự án"
-                      onClick={() => {
-                        const delKeys = chosen.map((r) => r.id);
-                        if (
-                          !confirm(
-                            `Xóa vĩnh viễn ${delKeys.length} mẫu đã chọn khỏi dự án "${activeProjectObj.name}"?`,
-                          )
-                        ) {
-                          return;
-                        }
-                        void run(async () => {
-                          await request(
-                            `projects/${encodeURIComponent(activeProjectObj.id)}/samples/delete`,
-                            { keys: delKeys },
+                                {m.active && !m.joined && (
+                                  <button
+                                    type="button"
+                                    className="person-toggle person-resend"
+                                    disabled={busy}
+                                    title={`Tạo lại link mời mới (24 giờ) cho ${m.name}`}
+                                    onClick={() => {
+                                      void issueInvites(m.name, m.role);
+                                    }}
+                                  >
+                                    <Link2 size={11} aria-hidden="true" />
+                                    <span>Gửi lại link</span>
+                                  </button>
+                                )}
+                                {m.active && m.joined && (
+                                  <Recovery name={m.name} request={request} />
+                                )}
+                                <button
+                                  type="button"
+                                  className="person-toggle person-delete"
+                                  disabled={busy}
+                                  aria-label={`Xóa thành viên ${m.name}`}
+                                  title={`Xóa thành viên ${m.name}`}
+                                  onClick={async () => {
+                                    const ok = await confirmDialog({
+                                      title: `Xóa thành viên "${m.name}"?`,
+                                      message:
+                                        "Chỉ xóa được nếu thành viên chưa có phân công hoặc lịch sử bài làm.",
+                                      confirmLabel: "Xóa thành viên",
+                                      danger: true,
+                                    });
+                                    if (ok) {
+                                      void run(async () => {
+                                        await request(
+                                          "members/" +
+                                            encodeURIComponent(m.name),
+                                          undefined,
+                                          { method: "DELETE" },
+                                        );
+                                        notify(`Đã xóa thành viên ${m.name}.`);
+                                      });
+                                    }
+                                  }}
+                                >
+                                  <Trash2 size={11} aria-hidden="true" />
+                                </button>
+                              </div>
+                            </div>
                           );
-                          N(`Đã xóa ${delKeys.length} mẫu.`);
+                        },
+                      )
+                    )}
+                  </div>
+                </section>
+
+                <section className="work">
+                  <div className="work-toolbar">
+                    <div className="work-title">
+                      <h1>Phân công</h1>
+                      <small>
+                        {finished}/{rows.length} đủ hai lượt
+                        {requestedCount > 0 ? (
+                          <span className="work-req-count">
+                            {" "}
+                            · {requestedCount} yêu cầu mở khóa
+                          </span>
+                        ) : null}
+                        {visible.length !== rows.length
+                          ? ` · Hiển thị ${visible.length}`
+                          : ""}
+                      </small>
+                    </div>
+                    <div className="work-controls">
+                      <div className="work-search">
+                        <Search aria-hidden="true" />
+                        <input
+                          placeholder="Tìm mã ảnh…"
+                          aria-label="Tìm mã ảnh"
+                          value={query}
+                          onChange={(e) => {
+                            Q(e.target.value);
+                            S({});
+                          }}
+                        />
+                        {query && (
+                          <button
+                            type="button"
+                            className="work-search-clear"
+                            aria-label="Xóa từ khóa tìm kiếm"
+                            onClick={() => {
+                              Q("");
+                              S({});
+                            }}
+                          >
+                            <X size={12} aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                      <select
+                        aria-label="Lọc trạng thái phân công"
+                        value={filter}
+                        onChange={(e) => {
+                          F(e.target.value);
                           S({});
-                        });
-                      }}
-                    >
-                      <Trash2 size={13} aria-hidden="true" />
-                      <span>Xóa mẫu</span>
-                    </button>
+                        }}
+                      >
+                        <option value="all">Tất cả</option>
+                        <option value="free">Chưa giao</option>
+                        <option value="independent">Độc lập</option>
+                        <option value="two">Hai bước</option>
+                        <option value="requested">Yêu cầu mở khóa</option>
+                      </select>
+                      <div
+                        className="work-view-switch"
+                        role="group"
+                        aria-label="Chế độ xem dữ liệu"
+                      >
+                        <button
+                          type="button"
+                          className={
+                            "work-view-btn" +
+                            (datasetView === "table" ? " is-active" : "")
+                          }
+                          aria-pressed={datasetView === "table"}
+                          onClick={() => setDatasetView("table")}
+                        >
+                          <Table2 size={13} aria-hidden="true" />
+                          <span>{lang === "en" ? "Table" : "Bảng"}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className={
+                            "work-view-btn" +
+                            (datasetView === "gallery" ? " is-active" : "")
+                          }
+                          aria-pressed={datasetView === "gallery"}
+                          onClick={() => setDatasetView("gallery")}
+                        >
+                          <LayoutGrid size={13} aria-hidden="true" />
+                          <span>{lang === "en" ? "Gallery" : "Lưới ảnh"}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {rows.length > 0 && (
+                    <div className="work-status-strip">
+                      <div
+                        className="work-dist-bar"
+                        role="progressbar"
+                        aria-valuenow={Math.round(
+                          (finished / rows.length) * 100,
+                        )}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-label={`Phân bố trạng thái phân công: ${finished}/${rows.length} đủ hai lượt`}
+                      >
+                        {finished > 0 && (
+                          <span
+                            className="work-dist-seg is-done"
+                            style={{
+                              width: `${(finished / rows.length) * 100}%`,
+                            }}
+                          />
+                        )}
+                        {inProgressCount > 0 && (
+                          <span
+                            className="work-dist-seg is-active"
+                            style={{
+                              width: `${(inProgressCount / rows.length) * 100}%`,
+                            }}
+                          />
+                        )}
+                        {assignedCount > 0 && (
+                          <span
+                            className="work-dist-seg is-assigned"
+                            style={{
+                              width: `${(assignedCount / rows.length) * 100}%`,
+                            }}
+                          />
+                        )}
+                      </div>
+                      <div className="work-dist-legend">
+                        <span className="work-dist-item">
+                          <span
+                            className="work-dist-dot is-done"
+                            aria-hidden="true"
+                          />
+                          <span>Đủ hai lượt</span>
+                          <strong>{finished}</strong>
+                        </span>
+                        <span className="work-dist-item">
+                          <span
+                            className="work-dist-dot is-active"
+                            aria-hidden="true"
+                          />
+                          <span>Đang làm</span>
+                          <strong>{inProgressCount}</strong>
+                        </span>
+                        <span className="work-dist-item">
+                          <span
+                            className="work-dist-dot is-assigned"
+                            aria-hidden="true"
+                          />
+                          <span>Đã giao</span>
+                          <strong>{assignedCount}</strong>
+                        </span>
+                        <span className="work-dist-item">
+                          <span className="work-dist-dot" aria-hidden="true" />
+                          <span>Chưa giao</span>
+                          <strong>{unassignedCount}</strong>
+                        </span>
+                      </div>
+                    </div>
                   )}
-                </div>
-              ) : (
-                <small className="work-hint">
-                  <Lock aria-hidden="true" />
-                  Chọn mẫu để giao hoặc điều chuyển. Các mẫu đã bắt đầu được
-                  khóa.
-                </small>
-              )}
-            </div>
-          </section>
+
+                  {datasetView === "gallery" && activeProjectObj ? (
+                    <DatasetGallery
+                      project={activeProjectObj}
+                      cards={galleryCards.filter(
+                        (c) =>
+                          c.id.toLowerCase().includes(query.toLowerCase()) &&
+                          (filter === "all" ||
+                            (filter === "free"
+                              ? !c.a
+                              : filter === "independent"
+                                ? c.mode === "independent"
+                                : c.mode !== "independent")),
+                      )}
+                      loading={galleryLoading}
+                      selected={selected}
+                      classFilter={galleryClassFilter}
+                      onClassFilterChange={setGalleryClassFilter}
+                      onToggleSelect={(card) => {
+                        const row = rows.find((r) => r.id === card.id);
+                        if (row) toggle(row);
+                      }}
+                      onOpenSample={(card) => {
+                        setAdminEditMode(false);
+                        setAdminEditorKey(card.id);
+                      }}
+                      onDeleteSample={
+                        activeProjectObj.is_legacy
+                          ? undefined
+                          : async (card) => {
+                              const ok = await confirmDialog({
+                                title: `Đưa mẫu "${card.id}" vào Thùng rác?`,
+                                message:
+                                  "Mẫu ảnh sẽ được ẩn khỏi dự án và có thể khôi phục trong mục Thùng rác.",
+                                confirmLabel: "Đưa vào thùng rác",
+                                danger: true,
+                              });
+                              if (!ok) return;
+                              void run(async () => {
+                                await request(
+                                  `projects/${encodeURIComponent(activeProjectObj.id)}/samples/${encodeURIComponent(card.id)}`,
+                                  undefined,
+                                  { method: "DELETE" },
+                                );
+                                S({});
+                                notify(
+                                  `Đã chuyển mẫu ${card.id} vào Thùng rác.`,
+                                );
+                              });
+                            }
+                      }
+                    />
+                  ) : (
+                    <div className="table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>
+                              <input
+                                aria-label="Chọn tất cả"
+                                type="checkbox"
+                                checked={
+                                  !!available.length &&
+                                  available.every((r) => r.id in selected)
+                                }
+                                onChange={(e) =>
+                                  S(
+                                    e.target.checked
+                                      ? Object.fromEntries(
+                                          available.map((r) => [
+                                            r.id,
+                                            r.version,
+                                          ]),
+                                        )
+                                      : {},
+                                  )
+                                }
+                              />
+                            </th>
+                            <th>Mã ảnh</th>
+                            <th>Quy trình</th>
+                            <th>Người 1</th>
+                            <th>Người 2</th>
+                            <th>Trạng thái</th>
+                            <th>Thao tác</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {visible.map((r, rowIndex) => {
+                            const isMarked = r.id in selected;
+                            const canTransfer =
+                              r.started &&
+                              r.finished.length < requiredFinishes &&
+                              unfinishedParticipants(r).length > 0;
+                            const rowIdCellId = `${rowIdPrefix}-${rowIndex}`;
+                            const isRowDone =
+                              r.finished.length >= requiredFinishes;
+                            const statusClass = isRowDone
+                              ? "is-done"
+                              : r.started
+                                ? "is-active"
+                                : r.a
+                                  ? "is-assigned"
+                                  : "";
+                            const statusText = isRowDone
+                              ? isSingleWorkflow
+                                ? "Hoàn tất"
+                                : "Đủ hai lượt"
+                              : r.started
+                                ? "Đang làm"
+                                : r.a
+                                  ? "Đã giao"
+                                  : "Chưa giao";
+                            return (
+                              <tr
+                                key={r.id}
+                                className={
+                                  (isMarked ? "marked " : "") +
+                                  (r.requested ? "is-requested " : "") +
+                                  (!r.started && !busy ? "is-selectable" : "")
+                                }
+                                onClick={(e) => {
+                                  if (
+                                    (e.target as HTMLElement).closest(
+                                      "input, button",
+                                    )
+                                  ) {
+                                    return;
+                                  }
+                                  toggle(r);
+                                }}
+                              >
+                                <td>
+                                  <input
+                                    type="checkbox"
+                                    aria-label={r.id}
+                                    checked={isMarked}
+                                    disabled={r.started || busy}
+                                    onChange={() => toggle(r)}
+                                  />
+                                </td>
+                                <td
+                                  id={rowIdCellId}
+                                  className="cell-id"
+                                  title={r.id}
+                                >
+                                  {r.id}
+                                </td>
+                                <td className="cell-mode">
+                                  <span
+                                    className={
+                                      "mode-pill" +
+                                      (r.mode === "independent"
+                                        ? " is-independent"
+                                        : " is-two")
+                                    }
+                                  >
+                                    {isSingleWorkflow
+                                      ? "Một bước"
+                                      : r.mode === "independent"
+                                        ? "Độc lập"
+                                        : "Hai bước"}
+                                  </span>
+                                </td>
+                                {[r.a, r.b].map((m, i) => {
+                                  const isDoneAssignee =
+                                    !!m && r.finished.includes(m);
+                                  return (
+                                    <td
+                                      key={i}
+                                      className={
+                                        "cell-assignee" +
+                                        (!m
+                                          ? " is-empty"
+                                          : isDoneAssignee
+                                            ? " is-done"
+                                            : "")
+                                      }
+                                    >
+                                      {m || "—"}
+                                      {isDoneAssignee && (
+                                        <span
+                                          className="cell-check"
+                                          title="Đã nộp"
+                                          aria-label="Đã nộp"
+                                        >
+                                          ✓
+                                        </span>
+                                      )}
+                                    </td>
+                                  );
+                                })}
+                                <td>
+                                  <div className="row-status-stack">
+                                    <span
+                                      className={"row-status " + statusClass}
+                                    >
+                                      <span
+                                        className="row-status-dot"
+                                        aria-hidden="true"
+                                      />
+                                      {statusText}
+                                    </span>
+                                    {r.requested && (
+                                      <span
+                                        className="row-request-badge"
+                                        title="Có yêu cầu mở khóa chờ xử lý"
+                                      >
+                                        <Bell size={11} aria-hidden="true" />
+                                        <span>Yêu cầu mở khóa</span>
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="cell-action">
+                                  <div className="cell-actions">
+                                    <button
+                                      type="button"
+                                      className="row-open-btn"
+                                      disabled={busy}
+                                      aria-label={`Mở mẫu ${r.id}`}
+                                      title={`Mở xem / gán nhãn mẫu ${r.id}`}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setAdminEditMode(false);
+                                        setAdminEditorKey(r.id);
+                                      }}
+                                    >
+                                      <Eye size={13} aria-hidden="true" />
+                                    </button>
+                                    {r.started ? (
+                                      <>
+                                        <button
+                                          type="button"
+                                          className={
+                                            "row-workflow-btn" +
+                                            (r.requested ? " is-requested" : "")
+                                          }
+                                          disabled={busy}
+                                          aria-haspopup="dialog"
+                                          aria-describedby={rowIdCellId}
+                                          title={`Quản lý phiên bản mẫu ${r.id}`}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            openWorkflow(r, e.currentTarget);
+                                          }}
+                                        >
+                                          <History
+                                            size={13}
+                                            aria-hidden="true"
+                                          />
+                                          <span>Phiên bản</span>
+                                        </button>
+                                        {canTransfer ? (
+                                          <button
+                                            type="button"
+                                            className="row-transfer-btn"
+                                            disabled={busy}
+                                            aria-haspopup="dialog"
+                                            aria-describedby={rowIdCellId}
+                                            title={`Chuyển giao mẫu ${r.id}`}
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              openTransfer(r, e.currentTarget);
+                                            }}
+                                          >
+                                            <ArrowLeftRight
+                                              size={13}
+                                              aria-hidden="true"
+                                            />
+                                            <span>Chuyển giao</span>
+                                          </button>
+                                        ) : null}
+                                      </>
+                                    ) : null}
+                                    {activeProjectObj &&
+                                      !activeProjectObj.is_legacy && (
+                                        <button
+                                          type="button"
+                                          className="row-delete-btn"
+                                          disabled={busy}
+                                          aria-label={`Xóa mẫu ${r.id}`}
+                                          title={`Đưa mẫu ${r.id} vào Thùng rác`}
+                                          onClick={async (e) => {
+                                            e.stopPropagation();
+                                            const ok = await confirmDialog({
+                                              title: `Đưa mẫu "${r.id}" vào Thùng rác?`,
+                                              message:
+                                                "Mẫu ảnh sẽ được xóa mềm và có thể khôi phục bất cứ lúc nào trong Thùng rác.",
+                                              confirmLabel: "Xóa mẫu",
+                                              danger: true,
+                                            });
+                                            if (ok) {
+                                              void run(async () => {
+                                                await request(
+                                                  `projects/${encodeURIComponent(activeProjectObj.id)}/samples/${encodeURIComponent(r.id)}`,
+                                                  undefined,
+                                                  { method: "DELETE" },
+                                                );
+                                                S({});
+                                                notify(`Đã xóa mẫu ${r.id}.`);
+                                              });
+                                            }
+                                          }}
+                                        >
+                                          <Trash2
+                                            size={13}
+                                            aria-hidden="true"
+                                          />
+                                        </button>
+                                      )}
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+
+                      {!loaded && !rows.length ? (
+                        <div className="table-empty">
+                          <Loader2 size={16} className="rp-spin" />
+                          <p>Đang tải danh sách phân công…</p>
+                        </div>
+                      ) : !visible.length ? (
+                        <div className="table-empty">
+                          <p>Không có mẫu phù hợp.</p>
+                          {(query || filter !== "all") && (
+                            <button
+                              type="button"
+                              className="desk-btn"
+                              onClick={() => {
+                                Q("");
+                                F("all");
+                              }}
+                            >
+                              Xóa bộ lọc
+                            </button>
+                          )}
+                        </div>
+                      ) : null}
+                    </div>
+                  )}
+
+                  <div className="work-footer">
+                    {chosen.length > 0 ? (
+                      <div className="assign">
+                        <b className="assign-count">{chosen.length} mẫu</b>
+                        <button
+                          type="button"
+                          className="assign-clear"
+                          onClick={() => S({})}
+                        >
+                          Bỏ chọn
+                        </button>
+                        <select
+                          aria-label="Người 1"
+                          value={a}
+                          onChange={(e) => {
+                            A(e.target.value);
+                            B("");
+                          }}
+                        >
+                          <option value="">Người gán</option>
+                          {members
+                            .filter((m) => eligible(m, "annotator"))
+                            .map((m) => (
+                              <option key={m.name}>{m.name}</option>
+                            ))}
+                        </select>
+                        {!isSingleWorkflow && (
+                          <select
+                            aria-label="Người 2"
+                            value={b}
+                            onChange={(e) => B(e.target.value)}
+                          >
+                            <option value="">Người thứ hai</option>
+                            {second.map((m) => (
+                              <option key={m.name}>{m.name}</option>
+                            ))}
+                          </select>
+                        )}
+                        <Button
+                          size="2"
+                          disabled={busy || !chosen.length || !valid}
+                          onClick={async () => {
+                            if (chosen.some((r) => r.a)) {
+                              const ok = await confirmDialog({
+                                title: "Điều chuyển phân công?",
+                                message:
+                                  "Một số mẫu đã được giao nhưng chưa bắt đầu làm. Bạn muốn giao lại cho người mới?",
+                                confirmLabel: "Điều chuyển",
+                              });
+                              if (!ok) return;
+                            }
+                            void run(async () => {
+                              await request("assign", {
+                                keys: selected,
+                                a,
+                                b: isSingleWorkflow ? "" : b,
+                              });
+                              notify(
+                                isSingleWorkflow
+                                  ? "Đã giao " + chosen.length + " mẫu cho " + a
+                                  : "Đã giao " +
+                                      chosen.length +
+                                      " mẫu cho " +
+                                      a +
+                                      " và " +
+                                      b,
+                              );
+                              S({});
+                            });
+                          }}
+                        >
+                          <Send size={14} />
+                          Giao việc
+                        </Button>
+                        {chosen.some((r) => r.a && !r.started) && (
+                          <button
+                            type="button"
+                            className="assign-action-btn"
+                            disabled={busy}
+                            title="Gỡ phân công của các mẫu đã chọn (chưa bắt đầu)"
+                            onClick={async () => {
+                              const assignedKeys = Object.fromEntries(
+                                chosen
+                                  .filter((r) => r.a && !r.started)
+                                  .map((r) => [r.id, r.version]),
+                              );
+                              const count = Object.keys(assignedKeys).length;
+                              if (!count) return;
+                              const ok = await confirmDialog({
+                                title: `Hủy phân công ${count} mẫu?`,
+                                message:
+                                  "Các mẫu sẽ quay về trạng thái Chưa giao để phân công lại.",
+                                confirmLabel: "Hủy giao",
+                              });
+                              if (!ok) return;
+                              void run(async () => {
+                                await request("unassign", {
+                                  keys: assignedKeys,
+                                });
+                                notify(`Đã hủy phân công ${count} mẫu.`);
+                                S({});
+                              });
+                            }}
+                          >
+                            <UserMinus size={13} aria-hidden="true" />
+                            <span>Hủy giao</span>
+                          </button>
+                        )}
+                        {activeProjectObj && !activeProjectObj.is_legacy && (
+                          <button
+                            type="button"
+                            className="assign-action-btn is-danger"
+                            disabled={busy}
+                            title="Đưa các mẫu ảnh đã chọn vào Thùng rác"
+                            onClick={async () => {
+                              const delKeys = chosen.map((r) => r.id);
+                              const ok = await confirmDialog({
+                                title: `Đưa ${delKeys.length} mẫu vào Thùng rác?`,
+                                message: `Các mẫu đã chọn sẽ được xóa mềm khỏi dự án "${activeProjectObj.name}" và có thể khôi phục trong Thùng rác.`,
+                                confirmLabel: "Xóa mẫu",
+                                danger: true,
+                              });
+                              if (!ok) return;
+                              void run(async () => {
+                                await request(
+                                  `projects/${encodeURIComponent(activeProjectObj.id)}/samples/delete`,
+                                  { keys: delKeys },
+                                );
+                                notify(`Đã xóa ${delKeys.length} mẫu.`);
+                                S({});
+                              });
+                            }}
+                          >
+                            <Trash2 size={13} aria-hidden="true" />
+                            <span>Xóa mẫu</span>
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <small className="work-hint">
+                        <Lock aria-hidden="true" />
+                        Chọn mẫu để giao hoặc điều chuyển. Các mẫu đã bắt đầu
+                        được khóa.
+                      </small>
+                    )}
+                  </div>
+                </section>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      )}
+      <CommandPalette
+        open={cmdOpen}
+        onClose={() => setCmdOpen(false)}
+        items={commandItems}
+      />
       <CreateProjectModal
         open={createProjOpen}
         onClose={() => setCreateProjOpen(false)}
@@ -1524,7 +2217,7 @@ export function Dashboard() {
           setActiveProjectId(nextId);
           S({});
           void run(async () => {
-            N("Đã xóa dự án.");
+            notify("Đã chuyển dự án vào Thùng rác.");
           });
         }}
       />

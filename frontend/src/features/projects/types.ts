@@ -1,3 +1,5 @@
+import { type ModalityCapabilities } from "./capabilities";
+
 export type TaskType =
   | "detection"
   | "segmentation"
@@ -60,12 +62,48 @@ export type ProjectSummary = {
   template: ProjectSchema["template"];
   workflow: WorkflowType;
   schema: ProjectSchema;
+  capabilities?: ModalityCapabilities;
   created_at: number;
+  deleted_at?: number | null;
   is_legacy: boolean;
   is_default: boolean;
   sample_count: number;
   assigned_count: number;
   completed_count: number;
+  cover_key?: string;
+  cover_side?: string;
+};
+
+export type GalleryOverlay = {
+  cls: string;
+  xy: number[];
+  shape: "bbox" | "polygon" | "obb" | "keypoint";
+  points?: [number, number][];
+  angle?: number;
+};
+
+export type GalleryCard = {
+  id: string;
+  mode: string;
+  sides: string[];
+  thumb_side: string;
+  size: number[];
+  a: string;
+  b: string;
+  started: boolean;
+  version: number;
+  finished: string[];
+  stage: "unassigned" | "todo" | "draft" | "review" | "done";
+  box_count: number;
+  labels: string[];
+  classes: string[];
+  overlays: GalleryOverlay[];
+};
+
+export type TrashedSample = {
+  id: string;
+  deleted_at: number;
+  sides: string[];
 };
 
 export type UploadResult = {

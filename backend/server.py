@@ -1,5 +1,6 @@
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -72,6 +73,27 @@ c = events.c
 projects = ProjectManager(db, project, items, upload_store)
 actor_dependency = register(app, db, project, items, events, host, projects=projects)
 j = jobs.c
+_presence_lock = threading.Lock()
+_presence_map: dict[tuple[str, str], dict[str, float]] = {}
+PRESENCE_TTL = 35.0
+
+
+def _touch_presence(pid: str, key: str, actor: str, *, active: bool = True) -> list[str]:
+    now = time.time()
+    with _presence_lock:
+        bucket_map = _presence_map.setdefault((pid, key), {})
+        for k in [u for u, exp in bucket_map.items() if exp <= now]:
+            del bucket_map[k]
+        if active:
+            bucket_map[actor] = now + PRESENCE_TTL
+        else:
+            bucket_map.pop(actor, None)
+        others = sorted(u for u in bucket_map if u != actor)
+        if not bucket_map:
+            _presence_map.pop((pid, key), None)
+        return others
+
+
 if os.getenv("STUDIO_DEMO") == "1" and not host:
     ensure_demo_sandbox(db, projects, accounts, jobs, ph)
 
@@ -94,11 +116,6 @@ def assignment(conn, key, u, *, pid=None, pmeta=None, pitems=None):
     job = conn.execute(
         sa.select(jobs).where(j.project == pid, j.key == key)
     ).first()
-    if not job or u not in (job.a, job.b):
-        raise HTTPException(403, "Chưa được phân công")
-    it = dict(pitems[key], first=job.a)
-    independent = it["mode"] == "independent"
-    review = not independent and not single_step and bool(job.b) and u != it["first"]
 
     def latest(actor):
         return conn.execute(
@@ -107,6 +124,25 @@ def assignment(conn, key, u, *, pid=None, pmeta=None, pitems=None):
             .order_by(c.rev.desc())
             .limit(1)
         ).first()
+
+    if u == "admin":
+        it = dict(pitems[key], first=(job.a if job else "admin"))
+        own = latest("admin")
+        if own:
+            return it, "step1", own, None
+        existing = conn.execute(
+            sa.select(events)
+            .where(c.project == pid, c.key == key)
+            .order_by(c.final.desc(), c.rev.desc())
+            .limit(1)
+        ).first()
+        return it, "step1", None, existing
+
+    if not job or u not in (job.a, job.b):
+        raise HTTPException(403, "Chưa được phân công")
+    it = dict(pitems[key], first=job.a)
+    independent = it["mode"] == "independent"
+    review = not independent and not single_step and bool(job.b) and u != it["first"]
 
     previous = latest(it["first"]) if review else None
     if review and not (previous and previous.final):
@@ -127,6 +163,8 @@ def can_view_image(conn, key, u, *, pid=None, pmeta=None, pitems=None):
     single_step = bool(pmeta and pmeta.get("workflow") == "single")
     if key not in pitems:
         raise HTTPException(404)
+    if u == "admin":
+        return pitems[key]
     job = conn.execute(
         sa.select(j.a, j.b).where(j.project == pid, j.key == key)
     ).first()
@@ -208,17 +246,21 @@ def task(key: str, req: Request, u=actor_dependency):
         it, step, last, prev = assignment(
             conn, key, u, pid=pid, pmeta=pmeta, pitems=pitems
         )
-        if prev:
+        if prev and u != "admin":
             conn.execute(
                 jobs.update()
                 .where(j.project == pid, j.key == key, j.b == u)
                 .values(started=True)
             )
         rows = trail(conn, audit, pid, key)
-        if prev and not any(
-            r.action == "review_start"
-            and r.payload.get("parent") == [it["first"], prev.rev]
-            for r in rows
+        if (
+            prev
+            and u != "admin"
+            and not any(
+                r.action == "review_start"
+                and r.payload.get("parent") == [it["first"], prev.rev]
+                for r in rows
+            )
         ):
             conn.execute(
                 audit.insert().values(
@@ -329,20 +371,37 @@ def save(key: str, rev: int, submit: bool, d: Draft, req: Request, u=actor_depen
         with db.begin() as conn:
             pid, pmeta, pitems = resolve_project(conn, req)
             single_step = pmeta.get("workflow") == "single"
-            conn.execute(
-                jobs.update()
-                .where(j.project == pid, j.key == key, sa.or_(j.a == u, j.b == u))
-                .values(started=True)
-            )
+            if u == "admin":
+                existing_job = conn.execute(
+                    sa.select(j.key).where(j.project == pid, j.key == key)
+                ).first()
+                if not existing_job:
+                    conn.execute(
+                        jobs.insert().values(
+                            project=pid,
+                            key=key,
+                            a="admin",
+                            b="",
+                            started=True,
+                            version=1,
+                        )
+                    )
+            else:
+                conn.execute(
+                    jobs.update()
+                    .where(j.project == pid, j.key == key, sa.or_(j.a == u, j.b == u))
+                    .values(started=True)
+                )
             it, _step, last, prev = assignment(
                 conn, key, u, pid=pid, pmeta=pmeta, pitems=pitems
             )
             if rev != (last.rev if last else 0) or last and last.final:
                 raise HTTPException(409, "Bản đã thay đổi hoặc đã khóa")
+            is_review_step = (prev is not None) and (u != "admin")
             if pmeta.get("is_legacy", True):
-                check(d, it, prev is not None, submit)
+                check(d, it, is_review_step, submit)
             else:
-                check_dynamic(d, it, pmeta["schema"], prev is not None, submit)
+                check_dynamic(d, it, pmeta["schema"], is_review_step, submit)
             conn.execute(
                 events.insert().values(
                     project=pid,
@@ -395,6 +454,24 @@ def save(key: str, rev: int, submit: bool, d: Draft, req: Request, u=actor_depen
         return rev + 1
     except sa.exc.IntegrityError:
         raise HTTPException(409, "Xung đột phiên bản")
+
+
+@app.post("/api/presence/{key}")
+def presence_ping(key: str, req: Request, u=actor_dependency):
+    with db.connect() as conn:
+        pid, _, pitems = resolve_project(conn, req)
+        if key not in pitems:
+            raise HTTPException(404)
+    others = _touch_presence(pid, key, u, active=True)
+    return {"active_others": others}
+
+
+@app.delete("/api/presence/{key}")
+def presence_leave(key: str, req: Request, u=actor_dependency):
+    with db.connect() as conn:
+        pid, _, _ = resolve_project(conn, req)
+    _touch_presence(pid, key, u, active=False)
+    return True
 
 
 @app.get("/api/export")

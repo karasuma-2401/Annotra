@@ -14,6 +14,7 @@ from fastapi import Body, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from backend.domain.capabilities import CAPABILITY_MATRIX
 from backend.domain.formats import (
     export_coco,
     export_csv,
@@ -54,10 +55,21 @@ def register_projects(app, db, projects, auth, manager, jobs, events, audit, log
     def list_templates(_=auth):
         return list(TEMPLATES.values())
 
+    @app.get("/api/capabilities")
+    def list_capabilities(_=auth):
+        return CAPABILITY_MATRIX
+
     @app.get("/api/projects")
-    def list_projects(u=auth):
+    def list_projects(include_deleted: bool = False, u=auth):
         with db.connect() as conn:
-            return projects.list_projects(conn, u, jobs, events, current)
+            return projects.list_projects(
+                conn,
+                u,
+                jobs,
+                events,
+                current,
+                include_deleted=include_deleted,
+            )
 
     @app.post("/api/projects")
     def create_project(body: ProjectCreate, _=manager):
@@ -93,36 +105,178 @@ def register_projects(app, db, projects, auth, manager, jobs, events, audit, log
         return updated
 
     @app.delete("/api/projects/{project_id}")
-    def delete_project(project_id: str, _=manager):
+    def delete_project(project_id: str, permanent: bool = False, _=manager):
         with db.begin() as conn:
-            projects.delete_project(conn, project_id, jobs, events, audit)
-        return True
+            res = projects.delete_project(
+                conn, project_id, jobs, events, audit, permanent=permanent
+            )
+            if not permanent:
+                log_project(conn, project_id, "project_trash", {"name": project_id})
+        return res
+
+    @app.post("/api/projects/{project_id}/restore")
+    def restore_project(project_id: str, _=manager):
+        with db.begin() as conn:
+            restored = projects.restore_project(conn, project_id)
+            log_project(
+                conn, project_id, "project_restore", {"name": restored["name"]}
+            )
+        return restored
 
     @app.delete("/api/projects/{project_id}/samples/{key}")
-    def delete_single_sample(project_id: str, key: str, _=manager):
+    def delete_single_sample(
+        project_id: str, key: str, permanent: bool = False, _=manager
+    ):
         with db.begin() as conn:
-            result = projects.delete_samples(conn, project_id, [key], jobs, events)
+            result = projects.delete_samples(
+                conn, project_id, [key], jobs, events, permanent=permanent
+            )
             log_project(
                 conn,
                 project_id,
-                "sample_delete",
+                "sample_purge" if permanent else "sample_delete",
                 {"name": key, "deleted": result["deleted"]},
             )
         return result
 
     @app.post("/api/projects/{project_id}/samples/delete")
     def delete_samples_batch(
-        project_id: str, body: SampleDeleteBatch, _=manager
+        project_id: str,
+        body: SampleDeleteBatch,
+        permanent: bool = False,
+        _=manager,
     ):
         with db.begin() as conn:
-            result = projects.delete_samples(conn, project_id, body.keys, jobs, events)
+            result = projects.delete_samples(
+                conn, project_id, body.keys, jobs, events, permanent=permanent
+            )
             log_project(
                 conn,
                 project_id,
-                "sample_delete",
+                "sample_purge" if permanent else "sample_delete",
                 {"name": f"{result['deleted']} mẫu", "deleted": result["deleted"]},
             )
         return result
+
+    @app.get("/api/projects/{project_id}/trash/samples")
+    def list_trashed_samples(project_id: str, _=manager):
+        with db.connect() as conn:
+            return projects.list_trashed_samples(conn, project_id)
+
+    @app.post("/api/projects/{project_id}/samples/restore")
+    def restore_samples(project_id: str, body: SampleDeleteBatch, _=manager):
+        with db.begin() as conn:
+            result = projects.restore_samples(conn, project_id, body.keys)
+            log_project(
+                conn,
+                project_id,
+                "sample_restore",
+                {"name": f"{result['restored']} mẫu"},
+            )
+        return result
+
+    @app.get("/api/projects/{project_id}/gallery")
+    def project_gallery(project_id: str, _=manager):
+        with db.connect() as conn:
+            pid, pmeta, pitems = projects.resolve(conn, project_id)
+            e, j = events.c, jobs.c
+            assigned = {
+                r.key: r
+                for r in conn.execute(sa.select(jobs).where(j.project == pid))
+            }
+            latest_revs = conn.execute(
+                sa.select(e.key, e.actor, e.rev, e.final, e.data)
+                .where(e.project == pid)
+                .order_by(e.rev.desc())
+            ).all()
+        by_key_actor: dict[tuple[str, str], Any] = {}
+        latest_any: dict[str, Any] = {}
+        for r in latest_revs:
+            if (r.key, r.actor) not in by_key_actor:
+                by_key_actor[(r.key, r.actor)] = r
+            if r.key not in latest_any:
+                latest_any[r.key] = r
+
+        single_step = pmeta.get("workflow") == "single"
+        cards = []
+        for key, it in pitems.items():
+            job = assigned.get(key)
+            a, b = (job.a, job.b) if job else ("", "")
+            ra = by_key_actor.get((key, a)) if a else None
+            rb = by_key_actor.get((key, b)) if b else None
+            r_best = (
+                rb
+                if (rb and rb.final)
+                else ra
+                if (ra and ra.final)
+                else rb or ra or latest_any.get(key)
+            )
+            finished = [
+                actor
+                for actor, rev in ((a, ra), (b, rb))
+                if actor and rev and rev.final
+            ]
+            req_done = 1 if single_step or not b else 2
+            stage = (
+                "done"
+                if (job and len(finished) >= req_done)
+                else "review"
+                if (job and not single_step and it["mode"] != "independent" and ra and ra.final)
+                else "draft"
+                if (job and (job.started or ra or rb))
+                else "todo"
+                if job
+                else "unassigned"
+            )
+            imgs = it.get("images") or {}
+            thumb_side = "after" if "after" in imgs else next(iter(imgs), "real")
+            thumb_size = imgs.get(thumb_side, {}).get("size", [1, 1])
+            draft_data = r_best.data if r_best else {}
+            boxes = [
+                {
+                    "cls": bx.get("cls", ""),
+                    "xy": bx.get("xy", [0, 0, 0, 0]),
+                    "shape": bx.get("shape", "bbox"),
+                    "points": bx.get("points", []),
+                    "angle": bx.get("angle", 0),
+                }
+                for bx in draft_data.get("boxes", [])
+                if bx.get("side") == thumb_side and bx.get("decision") != "rejected"
+            ]
+            all_active_boxes = [
+                bx
+                for bx in draft_data.get("boxes", [])
+                if bx.get("decision") != "rejected"
+            ]
+            classes_present = sorted(
+                {bx.get("cls", "") for bx in all_active_boxes if bx.get("cls")}
+                | set(draft_data.get("labels", []))
+            )
+            cards.append(
+                {
+                    "id": key,
+                    "mode": it["mode"],
+                    "sides": list(imgs.keys()),
+                    "thumb_side": thumb_side,
+                    "size": thumb_size,
+                    "a": a,
+                    "b": b,
+                    "started": bool(job and job.started),
+                    "version": job.version if job else 0,
+                    "finished": finished,
+                    "stage": stage,
+                    "box_count": len(all_active_boxes),
+                    "labels": draft_data.get("labels", []),
+                    "classes": classes_present,
+                    "overlays": boxes[:40],
+                }
+            )
+        return {
+            "project": pid,
+            "workflow": pmeta.get("workflow", "two_step"),
+            "schema": pmeta.get("schema"),
+            "cards": cards,
+        }
 
     @app.post("/api/projects/{project_id}/upload")
     async def upload_dataset(

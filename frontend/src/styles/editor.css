@@ -3251,3 +3251,15 @@ select option {
   color: var(--accent-text);
   flex-shrink: 0;
 }
+
+.presence-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: 12px;
+  background: var(--warn-soft);
+  border-bottom: 1px solid var(--warn-border);
+  color: var(--warn-ink);
+  flex-shrink: 0;
+}
