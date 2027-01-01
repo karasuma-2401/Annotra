@@ -14,9 +14,9 @@ def create_admin(db):
     if db.dialect.name != "postgresql":
         raise ValueError("Expected PostgreSQL")
     for _ in range(5):
-        password = getpass("New admin password (12-128 characters, hidden): ")
-        if not 12 <= len(password) <= 128:
-            print("Password must contain 12 to 128 characters. Try again.")
+        password = getpass("New admin password (1-128 characters, hidden): ")
+        if not 1 <= len(password) <= 128:
+            print("Password must contain 1 to 128 characters. Try again.")
             continue
         if password != getpass("Repeat password (hidden): "):
             print("Passwords do not match. Try again.")

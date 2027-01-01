@@ -42,7 +42,69 @@ const PALETTE = [
   "#34d399",
   "#fb923c",
   "#ec4899",
+  "#84cc16",
+  "#06b6d4",
+  "#e879f9",
+  "#facc15",
+  "#6366f1",
+  "#14b8a6",
+  "#ef4444",
+  "#8b5cf6",
 ];
+
+function hslToHex(h: number, s: number, l: number): string {
+  const sn = s / 100;
+  const ln = l / 100;
+  const c = (1 - Math.abs(2 * ln - 1)) * sn;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = ln - c / 2;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (h < 60) [r, g, b] = [c, x, 0];
+  else if (h < 120) [r, g, b] = [x, c, 0];
+  else if (h < 180) [r, g, b] = [0, c, x];
+  else if (h < 240) [r, g, b] = [0, x, c];
+  else if (h < 300) [r, g, b] = [x, 0, c];
+  else [r, g, b] = [c, 0, x];
+  const hex = (v: number) =>
+    Math.round((v + m) * 255)
+      .toString(16)
+      .padStart(2, "0");
+  return `#${hex(r)}${hex(g)}${hex(b)}`;
+}
+
+function pickNextClassColor(existing: ClassDef[]): string {
+  const used = new Set(existing.map((c) => c.color.trim().toLowerCase()));
+  for (const color of PALETTE) {
+    if (!used.has(color.toLowerCase())) return color;
+  }
+  for (let step = existing.length; step < existing.length + 128; step++) {
+    const hue = (step * 137.508) % 360;
+    const sat = step % 2 === 0 ? 78 : 66;
+    const light = step % 3 === 0 ? 58 : step % 3 === 1 ? 48 : 66;
+    const candidate = hslToHex(hue, sat, light);
+    if (!used.has(candidate.toLowerCase())) return candidate;
+  }
+  return PALETTE[existing.length % PALETTE.length];
+}
+
+function deduplicateClassColors(list: ClassDef[]): ClassDef[] {
+  const out: ClassDef[] = [];
+  const used = new Set<string>();
+  for (const item of list) {
+    const key = item.color.trim().toLowerCase();
+    if (!used.has(key)) {
+      used.add(key);
+      out.push(item);
+    } else {
+      const fresh = pickNextClassColor(out);
+      used.add(fresh.toLowerCase());
+      out.push({ ...item, color: fresh });
+    }
+  }
+  return out;
+}
 
 function templateIcon(id: ProjectTemplate["id"]) {
   if (id === "instance_segmentation")
@@ -389,6 +451,14 @@ export function CreateProjectModal({
   const isClassification =
     activeTemplate?.schema.task_type === "classification";
   const isPair = activeTemplate?.schema.image_layout === "pair";
+  const colorCounts = new Map<string, number>();
+  for (const c of classes) {
+    const k = c.color.trim().toLowerCase();
+    colorCounts.set(k, (colorCounts.get(k) ?? 0) + 1);
+  }
+  const hasDuplicateColors = Array.from(colorCounts.values()).some(
+    (cnt) => cnt > 1,
+  );
 
   async function handleCreate() {
     if (busy || !activeTemplate) return;
@@ -661,7 +731,7 @@ export function CreateProjectModal({
                       ...prev,
                       {
                         name: `class_${prev.length + 1}`,
-                        color: PALETTE[prev.length % PALETTE.length],
+                        color: pickNextClassColor(prev),
                       },
                     ])
                   }
@@ -687,49 +757,78 @@ export function CreateProjectModal({
               )}
 
               <div className="proj-list-editor">
-                {classes.map((c, idx) => (
-                  <div key={idx} className="proj-class-row">
-                    <input
-                      type="color"
-                      aria-label="Color"
-                      value={c.color}
-                      onChange={(e) =>
-                        setClasses((prev) =>
-                          prev.map((item, i) =>
-                            i === idx
-                              ? { ...item, color: e.target.value }
-                              : item,
-                          ),
-                        )
-                      }
-                    />
-                    <input
-                      value={c.name}
-                      placeholder="class_name"
-                      onChange={(e) =>
-                        setClasses((prev) =>
-                          prev.map((item, i) =>
-                            i === idx
-                              ? { ...item, name: e.target.value }
-                              : item,
-                          ),
-                        )
-                      }
-                    />
-                    <button
-                      type="button"
-                      className="proj-icon-btn"
-                      disabled={classes.length <= 1}
-                      aria-label={lang === "en" ? "Remove class" : "Xóa lớp"}
-                      onClick={() =>
-                        setClasses((prev) => prev.filter((_, i) => i !== idx))
+                {classes.map((c, idx) => {
+                  const isDupColor =
+                    (colorCounts.get(c.color.trim().toLowerCase()) ?? 0) > 1;
+                  return (
+                    <div
+                      key={idx}
+                      className={
+                        "proj-class-row" + (isDupColor ? " is-dup-color" : "")
                       }
                     >
-                      <Trash2 size={13} />
-                    </button>
-                  </div>
-                ))}
+                      <input
+                        type="color"
+                        aria-label="Color"
+                        value={c.color}
+                        onChange={(e) =>
+                          setClasses((prev) =>
+                            prev.map((item, i) =>
+                              i === idx
+                                ? { ...item, color: e.target.value }
+                                : item,
+                            ),
+                          )
+                        }
+                      />
+                      <input
+                        value={c.name}
+                        placeholder="class_name"
+                        onChange={(e) =>
+                          setClasses((prev) =>
+                            prev.map((item, i) =>
+                              i === idx
+                                ? { ...item, name: e.target.value }
+                                : item,
+                            ),
+                          )
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="proj-icon-btn"
+                        disabled={classes.length <= 1}
+                        aria-label={lang === "en" ? "Remove class" : "Xóa lớp"}
+                        onClick={() =>
+                          setClasses((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
+
+              {hasDuplicateColors && (
+                <div className="proj-alert is-warn" role="status">
+                  <AlertCircle size={14} aria-hidden="true" />
+                  <span style={{ flex: 1 }}>
+                    {lang === "en"
+                      ? "Some classes share the same color."
+                      : "Có lớp đang trùng màu với nhau."}
+                  </span>
+                  <button
+                    type="button"
+                    className="proj-btn is-sm"
+                    onClick={() =>
+                      setClasses((prev) => deduplicateClassColors(prev))
+                    }
+                  >
+                    {lang === "en" ? "Auto-fix colors" : "Tự tách màu"}
+                  </button>
+                </div>
+              )}
 
               {!isClassification && (
                 <>

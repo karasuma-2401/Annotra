@@ -29,7 +29,17 @@ test("multi-project wizard, web image upload, 1-step assignment, and classificat
   await dialog.getByRole("button", { name: /Phân loại ảnh/ }).click();
   await dialog.getByRole("button", { name: /Tiếp: Cấu hình lớp/ }).click();
 
-  // Step 2: create project
+  // Step 2: add 10 extra classes and verify zero duplicate colors
+  const addClsBtn = dialog.getByRole("button", { name: "Thêm lớp" });
+  for (let i = 0; i < 10; i++) {
+    await addClsBtn.click();
+  }
+  const pickedColors = await dialog
+    .locator('.proj-class-row input[type="color"]')
+    .evaluateAll((els) => els.map((el) => el.value.toLowerCase()));
+  expect(new Set(pickedColors).size).toBe(pickedColors.length);
+
+  // Create project
   await dialog.getByRole("button", { name: "Tạo dự án" }).click();
   await expect(dialog.getByText(/Đã tạo dự án/)).toBeVisible();
 

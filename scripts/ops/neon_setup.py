@@ -9,6 +9,7 @@ from dotenv import dotenv_values
 
 from backend.api.team import accounts, meta
 from backend.infrastructure.database import studio_engine
+from backend.services.projects import meta as project_meta
 from scripts.data.pilot import create_admin
 from scripts.ops.check_access import neon
 
@@ -24,7 +25,7 @@ def run():
     db = studio_engine(value)
     try:
         tables = set(sa.inspect(db).get_table_names(schema="public"))
-        required = set(meta.tables) | {"revision"}
+        required = set(meta.tables) | set(project_meta.tables) | {"revision"}
         if tables and tables != required:
             raise RuntimeError("Unexpected schema")
         if sys.argv[1:] == ["init"]:
@@ -38,7 +39,7 @@ def run():
             server.db.dispose()
             if set(sa.inspect(db).get_table_names(schema="public")) != required:
                 raise RuntimeError("Schema mismatch")
-            print("Neon schema OK: 5 tables")
+            print(f"Neon schema OK: {len(required)} tables")
         elif sys.argv[1:] == ["admin"] and sys.stdin.isatty() and tables == required:
             with db.connect() as conn:
                 if conn.scalar(

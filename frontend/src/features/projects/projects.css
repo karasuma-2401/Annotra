@@ -704,3 +704,15 @@
   font: inherit;
   font-size: 12px;
 }
+
+.proj-class-row.is-dup-color input[type="color"] {
+  border-color: var(--warn-border, #d97706);
+  box-shadow: 0 0 0 2px rgba(217, 119, 6, 0.25);
+}
+
+.proj-alert.is-warn {
+  background: var(--warn-soft, rgba(245, 158, 11, 0.12));
+  border: 1px solid var(--warn-border, rgba(217, 119, 6, 0.45));
+  color: var(--warn-ink, #92400e);
+  align-items: center;
+}

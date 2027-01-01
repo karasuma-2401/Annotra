@@ -15,7 +15,7 @@ export function buildInviteMessage(name: string, code: string): string {
   const link = buildInviteLink(name, code);
   return [
     `Mời bạn tham gia Annotra với tài khoản "${name}".`,
-    `Bấm link sau để kích hoạt (chỉ cần đặt mật khẩu tối thiểu 12 ký tự, link dùng 1 lần trong 24 giờ):`,
+    `Bấm link sau để kích hoạt (chỉ cần đặt mật khẩu, link dùng 1 lần trong 24 giờ):`,
     link,
   ].join("\n");
 }

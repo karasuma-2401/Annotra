@@ -67,7 +67,7 @@ def hashed(value):
 
 class Login(BaseModel):
     name: str = Field(pattern=r"^[a-zA-Z0-9_.-]{2,32}$")
-    password: SecretStr = Field(min_length=12, max_length=128)
+    password: SecretStr = Field(min_length=1, max_length=128)
     invite: SecretStr | None = Field(default=None, max_length=128)
 
 
@@ -135,7 +135,7 @@ def register(app, db, project, items, events, public_host=None, projects=None):
             return JSONResponse({"detail": "Kiểm tra dữ liệu của thao tác này."}, 422)
         return JSONResponse(
             {
-                "detail": "Kiểm tra dữ liệu nhập, tên 2–32 ký tự và mật khẩu 12–128 ký tự."
+                "detail": "Kiểm tra dữ liệu nhập, tên 2–32 ký tự và mật khẩu 1–128 ký tự."
             },
             422,
         )

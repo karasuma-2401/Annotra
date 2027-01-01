@@ -312,17 +312,17 @@ export function Gate({ children }: { children: React.ReactNode }) {
                     {(join || setup) && (
                       <span
                         className={
-                          "entry-pw-count" + (pwLen >= 12 ? " is-ok" : "")
+                          "entry-pw-count" + (pwLen >= 1 ? " is-ok" : "")
                         }
                         aria-live="polite"
                       >
-                        {pwLen >= 12
+                        {pwLen >= 1
                           ? lang === "en"
                             ? "Ready"
-                            : "Đủ độ dài"
+                            : "Hợp lệ"
                           : lang === "en"
-                            ? `${12 - pwLen} more chars`
-                            : "Còn thiếu " + (12 - pwLen) + " ký tự"}
+                            ? "Required"
+                            : "Bắt buộc"}
                       </span>
                     )}
                   </div>
@@ -337,10 +337,10 @@ export function Gate({ children }: { children: React.ReactNode }) {
                       }
                       placeholder={
                         lang === "en"
-                          ? "Minimum 12 characters"
-                          : "Tối thiểu 12 ký tự"
+                          ? "Enter password (e.g. 12345678)"
+                          : "Nhập mật khẩu (VD: 12345678)"
                       }
-                      minLength={12}
+                      minLength={1}
                       maxLength={128}
                       required
                       onChange={(e) => setPwLen(e.currentTarget.value.length)}

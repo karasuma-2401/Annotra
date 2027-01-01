@@ -17,8 +17,8 @@ from backend.services.workflow import FORKS, current, register_workflow
 
 
 class Password(BaseModel):
-    current: SecretStr = Field(min_length=12, max_length=128)
-    replacement: SecretStr = Field(min_length=12, max_length=128)
+    current: SecretStr = Field(min_length=1, max_length=128)
+    replacement: SecretStr = Field(min_length=1, max_length=128)
 
 
 def register_ops(

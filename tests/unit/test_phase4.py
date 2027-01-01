@@ -152,6 +152,35 @@ class Phase4IaaAndDemoTests(unittest.TestCase):
         self.assertEqual(second["created_projects"], [])
         self.assertEqual(second["projects"], first["projects"])
 
+    def test_short_password_1_to_8_chars_works(self):
+        code = (
+            admin.post("/api/members", json={"name": "shortpw", "role": "both"})
+            .raise_for_status()
+            .json()["code"]
+        )
+        client = test_studio.fresh()
+        # Activate with 8-char password '12345678'
+        self.assertTrue(
+            client.post(
+                "/api/login",
+                json={"name": "shortpw", "password": "12345678", "invite": code},
+            ).is_success
+        )
+        # Change password to a short 4-char password '1234'
+        self.assertTrue(
+            client.post(
+                "/api/password",
+                json={"current": "12345678", "replacement": "1234"},
+            ).is_success
+        )
+        # Log in again with '1234'
+        self.assertTrue(
+            client.post(
+                "/api/login",
+                json={"name": "shortpw", "password": "1234"},
+            ).is_success
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

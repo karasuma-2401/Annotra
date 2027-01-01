@@ -16,7 +16,15 @@ from scripts.ops.check_access import HOST
 from tests.integration.check_postgres import local_postgres
 
 TOOLS = Path("C:/Program Files/PostgreSQL/18/bin")
-TABLES = {"studio_job", "studio_action", "revision", "studio_member", "studio_session"}
+TABLES = {
+    "studio_job",
+    "studio_action",
+    "revision",
+    "studio_member",
+    "studio_session",
+    "studio_project",
+    "studio_sample",
+}
 
 
 def pg(tool, url, flags, stdin=None):

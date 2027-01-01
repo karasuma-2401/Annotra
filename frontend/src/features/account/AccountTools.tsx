@@ -61,7 +61,7 @@ interface HistoryEntry {
 
 type AccountTab = "history" | "password";
 
-const MIN_PASSWORD_LEN = 12;
+const MIN_PASSWORD_LEN = 1;
 
 const MAX_PASSWORD_LEN = 128;
 
