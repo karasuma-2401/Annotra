@@ -615,6 +615,7 @@ export function Editor(p: Props) {
   }
 
   p.flush.current = async () => {
+    if (locked) return true;
     if (busy || reloadingRef.current) return false;
     if (saveIssueRef.current?.kind === "conflict") return false;
     do {
@@ -722,25 +723,28 @@ export function Editor(p: Props) {
     )
       return;
     if (t && d) {
-      const isLegacy = t.is_legacy !== false;
+      const isRescuePair =
+        t.is_rescuepair ??
+        (t.is_legacy !== false || t.schema?.template === "rescuepair_audit");
+      const needsReveal = t.has_instruction ?? t.is_legacy !== false;
       const isClf = t.schema?.task_type === "classification";
       const hasPending = d.boxes.some((b) => b.decision === "pending");
       const activeList = d.boxes.filter((b) => b.decision !== "rejected");
       const boxesReady =
         isClf ||
-        (isLegacy
+        (isRescuePair
           ? activeList.every(
               (b) =>
                 !!b.cls &&
                 !!b.valid &&
                 !!b.occ &&
-                (b.side !== "after" || !!b.new),
+                (b.side !== "after" || b.valid === "false" || !!b.new),
             )
           : true);
       const isReal = !!t.sizes.real;
-      const summaryMissingNow = isLegacy
+      const summaryMissingNow = isRescuePair
         ? !d.scanned ||
-          (isReal ? !d.view : !d.revealed || !d.status) ||
+          (isReal ? !d.view : (needsReveal && !d.revealed) || !d.status) ||
           (t.step === "reviewed" && !d.reason.trim())
         : (!!t.schema?.require_scan && !d.scanned) ||
           (t.step === "reviewed" &&
@@ -1262,7 +1266,10 @@ export function Editor(p: Props) {
   const sides = orderSides(t.sizes);
   const real = !!t.sizes.real;
   const paired = !!(t.sizes.before && t.sizes.after);
-  const isLegacy = t.is_legacy !== false;
+  const isRescuePair =
+    t.is_rescuepair ??
+    (t.is_legacy !== false || t.schema?.template === "rescuepair_audit");
+  const needsReveal = t.has_instruction ?? t.is_legacy !== false;
   const isClassification = t.schema?.task_type === "classification";
   const classColors = Object.fromEntries(
     t.classes.map((name, i) => [
@@ -1289,16 +1296,19 @@ export function Editor(p: Props) {
 
   const pending = d.boxes.filter((b) => b.decision === "pending").length;
   const activeBoxes = d.boxes.filter((b) => b.decision !== "rejected");
-  const completeBoxes = isLegacy
+  const completeBoxes = isRescuePair
     ? activeBoxes.filter(
         (b) =>
-          !!b.cls && !!b.valid && !!b.occ && (b.side !== "after" || !!b.new),
+          !!b.cls &&
+          !!b.valid &&
+          !!b.occ &&
+          (b.side !== "after" || b.valid === "false" || !!b.new),
       ).length
     : activeBoxes.length;
-  const conclusionReady = isLegacy
+  const conclusionReady = isRescuePair
     ? real
       ? !!d.view
-      : d.revealed && !!d.status
+      : (!needsReveal || d.revealed) && !!d.status
     : (t.schema?.sample_attributes ?? []).every((attr) => {
         if (!attr.required) return true;
         const val = d.attrs?.[attr.key];
@@ -1334,7 +1344,7 @@ export function Editor(p: Props) {
     title: string;
     badge: string;
     detail: string;
-  }[] = isLegacy
+  }[] = isRescuePair
     ? [
         {
           done: pending === 0,
@@ -1455,7 +1465,7 @@ export function Editor(p: Props) {
   const checklistDone = checklist.filter((item) => item.done).length;
   const checklistTotal = checklist.length;
   const checklistAllDone = checklistDone === checklistTotal;
-  const summaryMissing = isLegacy
+  const summaryMissing = isRescuePair
     ? !d.scanned ||
       !conclusionReady ||
       (t.step === "reviewed" && !d.reason.trim())
@@ -2069,7 +2079,7 @@ export function Editor(p: Props) {
                     ))}
                   </div>
 
-                  {!isLegacy && (
+                  {!isRescuePair && (
                     <>
                       <span className="rail-sep" aria-hidden="true" />
                       <div

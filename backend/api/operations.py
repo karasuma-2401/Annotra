@@ -11,7 +11,14 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field, SecretStr
 
 from backend.domain.iaa import aggregate_iaa
-from backend.domain.model import Draft, check, digest, merged_record, render
+from backend.domain.model import (
+    Draft,
+    check,
+    digest,
+    is_rescuepair_project,
+    merged_record,
+    render,
+)
 from backend.domain.schema import check_dynamic, render_dynamic
 from backend.services.workflow import FORKS, current, register_workflow
 
@@ -255,7 +262,7 @@ def register_ops(
         with db.connect() as conn:
             pid, pmeta, pitems = resolve(conn, req)
             assigned, _, final = snapshot(conn, pid)
-        is_legacy = pmeta.get("is_legacy", True)
+        is_rescuepair = is_rescuepair_project(pmeta)
         single_step = pmeta.get("workflow") == "single"
         schema = pmeta.get("schema")
         records = []
@@ -282,7 +289,7 @@ def register_ops(
                 ]
             for r, step in steps_list:
                 draft = Draft.model_validate(r.data)
-                if is_legacy:
+                if is_rescuepair:
                     check(draft, it, step == "reviewed", True)
                 else:
                     check_dynamic(draft, it, schema, step == "reviewed", True)
@@ -291,7 +298,7 @@ def register_ops(
                 minutes = (draft.seconds + (a.data["seconds"] if pair else 0)) / 60
                 label = (
                     render(it, draft, step, users, minutes)
-                    if is_legacy
+                    if is_rescuepair
                     else render_dynamic(it, draft, step, users, minutes, schema)
                 )
                 records.append(

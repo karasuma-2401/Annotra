@@ -309,11 +309,11 @@ export function UploadDatasetModal({
             <small>
               {isPair
                 ? lang === "en"
-                  ? "Drop PNG/JPEG/WEBP images or a .zip archive. Pair files as name_before.png & name_after.png (or before/ and after/ folders)."
-                  : "Kéo thả ảnh PNG/JPEG/WEBP hoặc file .zip. Đặt tên cặp dạng ten_before.png và ten_after.png (hoặc thư mục before/ và after/)."
+                  ? "Drop PNG/JPEG/WEBP or .zip (up to 300 pairs, 256 MB, optional metadata.json). Pair as name_before / name_after or before/ & after/."
+                  : "Kéo thả ảnh hoặc .zip (tối đa 300 cặp, 256 MB, hỗ trợ metadata.json). Đặt tên ten_before / ten_after hoặc thư mục before/ và after/."
                 : lang === "en"
-                  ? "Drop PNG/JPEG/WEBP images or a .zip archive (up to 500 images per batch)."
-                  : "Kéo thả nhiều ảnh PNG/JPEG/WEBP hoặc file .zip (tối đa 500 ảnh/lần)."}
+                  ? "Drop PNG/JPEG/WEBP images or a .zip archive (up to 600 images, 256 MB)."
+                  : "Kéo thả ảnh PNG/JPEG/WEBP hoặc file .zip (tối đa 600 ảnh, 256 MB)."}
             </small>
           </div>
           <button

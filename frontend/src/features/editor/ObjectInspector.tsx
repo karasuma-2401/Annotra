@@ -62,7 +62,9 @@ export function ObjectInspector({
   const { t, lang } = useLocale();
   const o = draft.boxes.find((b) => b.id === selectedId);
   const hasConfidence = draft.boxes.some((b) => b.confidence != null);
-  const isLegacy = task.is_legacy !== false;
+  const isRescuePair =
+    task.is_rescuepair ??
+    (task.is_legacy !== false || task.schema?.template === "rescuepair_audit");
   const classColorMap = new Map<string, string>(
     (task.schema?.classes ?? []).map((c) => [c.name, c.color]),
   );
@@ -185,7 +187,7 @@ export function ObjectInspector({
               .length + 1;
           const missingAttrs =
             b.decision !== "rejected" &&
-            (isLegacy
+            (isRescuePair
               ? !b.valid ||
                 !b.occ ||
                 (b.side === "after" && b.valid !== "false" && !b.new)
@@ -340,7 +342,7 @@ export function ObjectInspector({
                     </label>
                   )}
 
-                  {isLegacy ? (
+                  {isRescuePair ? (
                     <>
                       {field(
                         t("validField"),

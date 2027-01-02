@@ -30,6 +30,7 @@ from backend.domain.data_engine import (
 from backend.domain.formats import (
     export_coco,
     export_csv,
+    export_rescuepair_json,
     export_voc_zip,
     export_yolo_zip,
     parse_predictions_payload,
@@ -652,8 +653,10 @@ def register_projects(app, db, projects, auth, manager, jobs, events, audit, log
         _=manager,
     ):
         fmt = format.lower().strip()
-        if fmt not in ("yolo", "coco", "voc", "csv"):
-            raise HTTPException(422, "Định dạng xuất hỗ trợ: yolo, coco, voc, csv.")
+        if fmt not in ("yolo", "coco", "voc", "csv", "rescuepair"):
+            raise HTTPException(
+                422, "Định dạng xuất hỗ trợ: rescuepair, yolo, coco, voc, csv."
+            )
         with db.connect() as conn:
             pid, pmeta, pitems = projects.resolve(conn, project_id)
             e, j = events.c, jobs.c
@@ -671,11 +674,37 @@ def register_projects(app, db, projects, auth, manager, jobs, events, audit, log
             }
         # Prefer Step 2 (reviewed) if present, otherwise Step 1
         drafts_by_key: dict[str, dict[str, Any]] = {}
+        records_by_key: dict[str, dict[str, Any]] = {}
         for key, job in assigned.items():
-            if job.b and (key, job.b) in finals:
-                drafts_by_key[key] = finals[(key, job.b)]
-            elif job.a and (key, job.a) in finals:
-                drafts_by_key[key] = finals[(key, job.a)]
+            it = pitems.get(key)
+            if not it:
+                continue
+            a_data = finals.get((key, job.a)) if job.a else None
+            b_data = finals.get((key, job.b)) if job.b else None
+            if b_data is not None:
+                drafts_by_key[key] = b_data
+                independent = it.get("mode") == "independent"
+                step = "independent_B" if independent else "reviewed"
+                users = [job.b] if independent else ([job.a, job.b] if job.a else [job.b])
+                secs = float(b_data.get("seconds", 0.0)) + (
+                    0.0 if independent or not a_data else float(a_data.get("seconds", 0.0))
+                )
+                records_by_key[key] = {
+                    "draft": b_data,
+                    "step": step,
+                    "users": users,
+                    "minutes": secs / 60.0,
+                }
+            elif a_data is not None:
+                drafts_by_key[key] = a_data
+                independent = it.get("mode") == "independent"
+                step = "independent_A" if independent else "step1"
+                records_by_key[key] = {
+                    "draft": a_data,
+                    "step": step,
+                    "users": [job.a],
+                    "minutes": float(a_data.get("seconds", 0.0)) / 60.0,
+                }
 
         schema = pmeta["schema"]
         class_names = schema_class_names(schema)
@@ -684,6 +713,15 @@ def register_projects(app, db, projects, auth, manager, jobs, events, audit, log
             for ch in pmeta.get("name", pid)
         )[:40] or "annotra"
 
+        if fmt == "rescuepair":
+            data = export_rescuepair_json(pmeta["name"], pitems, records_by_key)
+            return Response(
+                data,
+                media_type="application/json",
+                headers={
+                    "Content-Disposition": f'attachment; filename="{safe_slug}-rescuepair.json"'
+                },
+            )
         if fmt == "coco":
             data = export_coco(pmeta["name"], pitems, drafts_by_key, class_names, schema)
             return Response(

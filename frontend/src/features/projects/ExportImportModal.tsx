@@ -19,7 +19,7 @@ import { useLocale } from "../../shared/i18n";
 import { CustomSelect } from "../../shared/CustomSelect";
 import { type ProjectSummary } from "./types";
 
-type ExportFmt = "yolo" | "coco" | "voc" | "csv";
+type ExportFmt = "rescuepair" | "yolo" | "coco" | "voc" | "csv";
 
 export function ExportImportModal({
   project,
@@ -77,7 +77,12 @@ export function ExportImportModal({
       const blob = await resp.blob();
       const cd = resp.headers.get("content-disposition") || "";
       const match = cd.match(/filename="([^"]+)"/);
-      const ext = fmt === "coco" ? "json" : fmt === "csv" ? "csv" : "zip";
+      const ext =
+        fmt === "coco" || fmt === "rescuepair"
+          ? "json"
+          : fmt === "csv"
+            ? "csv"
+            : "zip";
       const fileName = match?.[1] || `${project.id}-${fmt}.${ext}`;
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -203,6 +208,12 @@ export function ExportImportModal({
     2,
   );
 
+  const isRescuePair =
+    !!project.is_rescuepair ||
+    project.schema?.template === "rescuepair_audit" ||
+    !!project.is_legacy;
+  const isPairLayout = project.schema?.image_layout === "pair";
+
   const exportCards: {
     id: ExportFmt;
     title: string;
@@ -210,12 +221,29 @@ export function ExportImportModal({
     desc: string;
     icon: React.ReactNode;
   }[] = [
+    ...(isRescuePair
+      ? [
+          {
+            id: "rescuepair" as const,
+            title: "RescuePair JSON (v2.1)",
+            ext: ".json",
+            desc:
+              lang === "en"
+                ? "Canonical SPEC-04 schema: before/after objects, ignore regions, match_before, generation_status"
+                : "Chuẩn label-schema v2.1: before/after, vùng ignore, match_before, generation_status và bước duyệt",
+            icon: <FileJson size={18} aria-hidden="true" />,
+          },
+        ]
+      : []),
     {
       id: "yolo",
       title: "YOLO (Ultralytics)",
       ext: ".zip",
-      desc:
-        lang === "en"
+      desc: isPairLayout
+        ? lang === "en"
+          ? "After-only labels/*.txt (excluding ignore regions) + data.yaml + classes.txt"
+          : "Chỉ xuất nhãn ảnh After (loại bỏ vùng ignore) kèm data.yaml và classes.txt"
+        : lang === "en"
           ? "labels/*.txt + data.yaml + classes.txt (BBox, Polygon Seg & OBB)"
           : "Gồm labels/*.txt + data.yaml + classes.txt (hỗ trợ BBox, Polygon và OBB)",
       icon: <FileArchive size={18} aria-hidden="true" />,
@@ -374,8 +402,8 @@ export function ExportImportModal({
                       )}
                       <span>
                         {lang === "en"
-                          ? `Download ${card.id.toUpperCase()}`
-                          : `Tải ${card.id.toUpperCase()}`}
+                          ? `Download ${card.id === "rescuepair" ? "RescuePair" : card.id.toUpperCase()}`
+                          : `Tải ${card.id === "rescuepair" ? "RescuePair" : card.id.toUpperCase()}`}
                       </span>
                     </button>
                   </div>

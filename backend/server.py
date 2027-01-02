@@ -12,7 +12,15 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from backend.api.activity import register_activity, returned_tasks
 from backend.api.team import accounts, audit, jobs, ph, register
-from backend.domain.model import Draft, check, classes, digest, load_project, render
+from backend.domain.model import (
+    Draft,
+    check,
+    classes,
+    digest,
+    is_rescuepair_project,
+    load_project,
+    render,
+)
 from backend.domain.schema import (
     check_dynamic,
     legacy_project_schema,
@@ -296,6 +304,8 @@ def task(key: str, req: Request, u=actor_dependency):
             ).model_dump()
         )
         is_legacy = pmeta.get("is_legacy", True)
+        is_rescuepair = is_rescuepair_project(pmeta)
+        has_instruction = bool(str(it.get("instruction") or "").strip())
         schema = (
             {
                 **legacy_project_schema(it["ontology"], "real" in it["images"]),
@@ -316,6 +326,8 @@ def task(key: str, req: Request, u=actor_dependency):
             "ontology": it["ontology"],
             "schema": schema,
             "is_legacy": is_legacy,
+            "is_rescuepair": is_rescuepair,
+            "has_instruction": has_instruction,
             "sizes": {s: v["size"] for s, v in it["images"].items()},
             "proposals": props,
             "rev": last.rev if last else 0,
@@ -324,7 +336,7 @@ def task(key: str, req: Request, u=actor_dependency):
             "tags": sample_tags,
             "guidelines": schema.get("guidelines", ""),
             "baseline_boxes": prev.data.get("boxes", []) if prev else None,
-            "instruction": it.get("instruction", "Chưa có yêu cầu sinh")
+            "instruction": (it.get("instruction") or "Chưa có yêu cầu sinh")
             if data.get("revealed")
             else None,
             "run": it.get("run") if it["mode"] == "assisted" else None,
@@ -403,8 +415,8 @@ def save(key: str, rev: int, submit: bool, d: Draft, req: Request, u=actor_depen
             )
             if rev != (last.rev if last else 0) or last and last.final:
                 raise HTTPException(409, "Bản đã thay đổi hoặc đã khóa")
-            is_review_step = (prev is not None) and (u != "admin")
-            if pmeta.get("is_legacy", True):
+            is_review_step = (prev is not None) and (u != "admin") and (not single_step)
+            if is_rescuepair_project(pmeta):
                 check(d, it, is_review_step, submit)
             else:
                 check_dynamic(d, it, pmeta["schema"], is_review_step, submit)
@@ -485,7 +497,7 @@ def export(req: Request, u=actor_dependency):
     records = []
     with db.connect() as conn:
         pid, pmeta, pitems = resolve_project(conn, req)
-        is_legacy = pmeta.get("is_legacy", True)
+        is_rescuepair = is_rescuepair_project(pmeta)
         schema = pmeta.get("schema")
         for key in conn.scalars(
             sa.select(c.key)
@@ -496,7 +508,7 @@ def export(req: Request, u=actor_dependency):
                 conn, key, u, pid=pid, pmeta=pmeta, pitems=pitems
             )
             d = Draft(**last.data)
-            if is_legacy:
+            if is_rescuepair:
                 check(d, it, prev is not None, True)
             else:
                 check_dynamic(d, it, schema, prev is not None, True)
@@ -504,7 +516,7 @@ def export(req: Request, u=actor_dependency):
             minutes = (d.seconds + (prev.data["seconds"] if prev else 0)) / 60
             label = (
                 render(it, d, step, users, minutes)
-                if is_legacy
+                if is_rescuepair
                 else render_dynamic(it, d, step, users, minutes, schema)
             )
             records.append(

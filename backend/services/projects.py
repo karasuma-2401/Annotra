@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import re
 import secrets
 import time
@@ -16,17 +17,20 @@ from fastapi import HTTPException
 
 from backend.domain.capabilities import capabilities_for
 from backend.domain.data_engine import compute_image_quality
+from backend.domain.formats import parse_predictions_payload
+from backend.domain.model import classes as legacy_classes, is_rescuepair_project
 from backend.domain.schema import (
     TEMPLATES,
     legacy_project_schema,
+    schema_class_names,
     slugify_sample_id,
     validate_schema,
 )
 from backend.infrastructure.storage import LIMIT
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
-MAX_UPLOAD_FILES = 500
-MAX_ZIP_BYTES = 128 * 1024 * 1024
+MAX_UPLOAD_FILES = 600
+MAX_ZIP_BYTES = 256 * 1024 * 1024
 
 meta = sa.MetaData()
 projects_table = sa.Table(
@@ -145,18 +149,87 @@ def detect_pair_side(filename: str) -> tuple[str, str] | None:
     return None
 
 
+def _index_metadata_payload(raw_bytes: bytes, out: dict[str, dict[str, Any]]) -> None:
+    try:
+        parsed = json.loads(raw_bytes.decode("utf-8"))
+    except Exception:
+        return
+
+    def register(key: str, entry: dict[str, Any]) -> None:
+        clean = str(key or "").strip()
+        if not clean:
+            return
+        out[clean] = entry
+        out[clean.lower()] = entry
+        out[slugify_sample_id(clean).lower()] = entry
+
+    if isinstance(parsed, list):
+        for item in parsed:
+            if not isinstance(item, dict):
+                continue
+            k = item.get("sample_id") or item.get("pair_id") or item.get("id") or item.get("stem")
+            if k:
+                register(str(k), item)
+        return
+
+    if not isinstance(parsed, dict):
+        return
+
+    for list_key in ("pairs", "items", "samples"):
+        if isinstance(parsed.get(list_key), list):
+            for item in parsed[list_key]:
+                if not isinstance(item, dict):
+                    continue
+                k = item.get("sample_id") or item.get("pair_id") or item.get("id") or item.get("stem")
+                if k:
+                    register(str(k), item)
+            return
+
+    for k, val in parsed.items():
+        if isinstance(val, dict):
+            register(str(k), val)
+
+
+def extract_uploaded_metadata(uploads: list[tuple[str, bytes]]) -> dict[str, dict[str, Any]]:
+    """Extract optional metadata.json mapping from uploaded .zip archives or standalone metadata.json."""
+    meta_map: dict[str, dict[str, Any]] = {}
+    for filename, content in uploads:
+        clean_name = (filename or "").replace("\\", "/")
+        base = Path(clean_name).name.lower()
+        ext = Path(clean_name).suffix.lower()
+        if base == "metadata.json":
+            _index_metadata_payload(content, meta_map)
+        elif ext == ".zip" and len(content) <= MAX_ZIP_BYTES:
+            try:
+                with zipfile.ZipFile(io.BytesIO(content)) as zf:
+                    for info in zf.infolist():
+                        if info.is_dir():
+                            continue
+                        member = info.filename.replace("\\", "/")
+                        if "__MACOSX" in member or Path(member).name.startswith("."):
+                            continue
+                        if Path(member).name.lower() == "metadata.json" and info.file_size <= 32 * 1024 * 1024:
+                            _index_metadata_payload(zf.read(info), meta_map)
+            except zipfile.BadZipFile:
+                continue
+    return meta_map
+
+
 def extract_uploaded_images(
     uploads: list[tuple[str, bytes]],
 ) -> tuple[list[tuple[str, bytes]], list[str]]:
     """Expand uploaded raw images and .zip archives safely."""
     extracted: list[tuple[str, bytes]] = []
     skipped: list[str] = []
+    max_zip_mb = MAX_ZIP_BYTES // (1024 * 1024)
     for filename, content in uploads:
         clean_name = (filename or "").replace("\\", "/")
         ext = Path(clean_name).suffix.lower()
+        if Path(clean_name).name.lower() == "metadata.json":
+            continue
         if ext == ".zip":
             if len(content) > MAX_ZIP_BYTES:
-                skipped.append(f"{clean_name} (ZIP > 128 MB)")
+                skipped.append(f"{clean_name} (ZIP > {max_zip_mb} MB)")
                 continue
             try:
                 with zipfile.ZipFile(io.BytesIO(content)) as zf:
@@ -307,11 +380,13 @@ class ProjectManager:
                         "workflow": "single",
                         "schema": empty_schema,
                         "is_legacy": False,
+                        "is_rescuepair": False,
                         "deleted_at": None,
                     },
                     {},
                 )
         meta_dict = dict(row)
+        meta_dict["is_rescuepair"] = is_rescuepair_project(meta_dict)
         pid = meta_dict["id"]
         if pid == self.default_id and meta_dict.get("is_legacy"):
             return pid, meta_dict, self.default_items
@@ -420,6 +495,7 @@ class ProjectManager:
                     "created_at": r["created_at"],
                     "deleted_at": r.get("deleted_at"),
                     "is_legacy": bool(r["is_legacy"]),
+                    "is_rescuepair": is_rescuepair_project(dict(r)),
                     "is_default": pid == self.default_id,
                     "sample_count": total,
                     "assigned_count": int(assigned_counts.get(pid, 0)),
@@ -481,6 +557,7 @@ class ProjectManager:
             "schema": validated,
             "created_at": now,
             "is_legacy": False,
+            "is_rescuepair": template == "rescuepair_audit",
             "is_default": False,
             "sample_count": 0,
             "assigned_count": 0,
@@ -942,10 +1019,16 @@ class ProjectManager:
         extracted, skipped = extract_uploaded_images(uploads)
         if not extracted:
             raise HTTPException(422, "Không tìm thấy ảnh hợp lệ (PNG, JPEG, WEBP hoặc ZIP).")
+        metadata_map = extract_uploaded_metadata(uploads)
 
         schema = proj["schema"]
         is_pair = schema.get("image_layout") == "pair"
-        mode = "independent" if proj["workflow"] == "consensus" else "blank"
+        is_rescuepair = is_rescuepair_project(proj)
+        sample_ontology = "v2.1" if is_rescuepair else "dynamic"
+        valid_classes = set(
+            legacy_classes("v2.1") if is_rescuepair else schema_class_names(schema)
+        )
+        base_mode = "independent" if proj["workflow"] == "consensus" else "blank"
         existing_keys = set(existing_items)
         s = samples_table.c
         max_pos = conn.scalar(
@@ -955,6 +1038,58 @@ class ProjectManager:
 
         added: list[str] = []
         unpaired: list[str] = []
+
+        def lookup_meta(*candidates: str) -> dict[str, Any]:
+            for cand in candidates:
+                if not cand:
+                    continue
+                for variant in (cand, cand.lower(), slugify_sample_id(cand).lower()):
+                    if variant in metadata_map:
+                        return metadata_map[variant]
+            return {}
+
+        def apply_sample_metadata(sample: dict[str, Any], meta_entry: dict[str, Any]) -> None:
+            if not meta_entry:
+                return
+            instr = str(meta_entry.get("instruction") or "").strip()
+            if instr:
+                sample["instruction"] = instr
+            for opt_key in ("target_class", "disaster", "viewpoint", "filter_passed", "batch"):
+                if opt_key in meta_entry and meta_entry[opt_key] is not None:
+                    sample[opt_key] = meta_entry[opt_key]
+            if base_mode == "independent":
+                return
+            raw_props = meta_entry.get("proposals")
+            has_pair_objs = isinstance(meta_entry.get("before_objects"), list) or isinstance(
+                meta_entry.get("after_objects"), list
+            )
+            payload: Any = None
+            if isinstance(raw_props, list) and raw_props:
+                payload = [
+                    dict(p, sample_id=sample["id"])
+                    for p in raw_props
+                    if isinstance(p, dict)
+                ]
+            elif has_pair_objs:
+                payload = {
+                    "pairs": [
+                        {
+                            "pair_id": sample["id"],
+                            "before_objects": meta_entry.get("before_objects") or [],
+                            "after_objects": meta_entry.get("after_objects") or [],
+                        }
+                    ]
+                }
+            if payload is not None:
+                parsed = parse_predictions_payload(
+                    payload, {sample["id"]: sample}, valid_classes
+                )
+                props = parsed.get(sample["id"], [])
+                if props:
+                    sample["proposals"] = props
+                    sample["mode"] = "assisted"
+                    sample["method"] = "pair" if is_pair else "after_only"
+                    sample["run"] = str(meta_entry.get("run") or "zip-metadata")
 
         def unique_key(base_name: str) -> str:
             cand = slugify_sample_id(base_name)
@@ -975,7 +1110,8 @@ class ProjectManager:
                 except ValueError as exc:
                     skipped.append(f"{filename} ({exc})")
                     continue
-                key = unique_key(Path(filename).stem)
+                stem = Path(filename).stem
+                key = unique_key(stem)
                 try:
                     quality = compute_image_quality(raw)
                 except Exception:
@@ -983,8 +1119,8 @@ class ProjectManager:
                 sample = {
                     "id": key,
                     "first": "A1" if pos % 2 == 0 else "A2",
-                    "mode": mode,
-                    "ontology": "dynamic",
+                    "mode": base_mode,
+                    "ontology": sample_ontology,
                     "images": {
                         "real": {"sha256": sha, "size": size, "filename": Path(filename).name}
                     },
@@ -992,6 +1128,7 @@ class ProjectManager:
                     "proposals": [],
                     "instruction": "",
                 }
+                apply_sample_metadata(sample, lookup_meta(stem, key, Path(filename).name))
                 conn.execute(
                     samples_table.insert().values(
                         project=pid, key=key, position=pos, data=sample
@@ -1038,13 +1175,14 @@ class ProjectManager:
                 sample = {
                     "id": key,
                     "first": "A1" if pos % 2 == 0 else "A2",
-                    "mode": mode,
-                    "ontology": "dynamic",
+                    "mode": base_mode,
+                    "ontology": sample_ontology,
                     "images": images,
                     "quality": quality,
                     "proposals": [],
                     "instruction": "",
                 }
+                apply_sample_metadata(sample, lookup_meta(stem, key))
                 conn.execute(
                     samples_table.insert().values(
                         project=pid, key=key, position=pos, data=sample

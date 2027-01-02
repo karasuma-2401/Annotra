@@ -67,6 +67,7 @@ export type ProjectSummary = {
   created_at: number;
   deleted_at?: number | null;
   is_legacy: boolean;
+  is_rescuepair?: boolean;
   is_default: boolean;
   sample_count: number;
   assigned_count: number;

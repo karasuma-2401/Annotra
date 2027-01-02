@@ -24,7 +24,10 @@ export function SampleSummary({
   onRevealPrompt,
 }: SampleSummaryProps) {
   const { t } = useLocale();
-  const isLegacy = task.is_legacy !== false;
+  const isRescuePair =
+    task.is_rescuepair ??
+    (task.is_legacy !== false || task.schema?.template === "rescuepair_audit");
+  const needsReveal = task.has_instruction ?? task.is_legacy !== false;
   const sampleAttrs = task.schema?.sample_attributes ?? [];
 
   const field = (
@@ -54,7 +57,7 @@ export function SampleSummary({
       <fieldset disabled={frozen}>
         <div className="inspector-section">
           <h3 className="section-title">{t("summaryHeading")}</h3>
-          {(isLegacy || task.schema?.require_scan) && (
+          {(isRescuePair || task.schema?.require_scan) && (
             <label className="check-row">
               <input
                 type="checkbox"
@@ -65,7 +68,7 @@ export function SampleSummary({
             </label>
           )}
 
-          {isLegacy ? (
+          {isRescuePair ? (
             real ? (
               field(
                 t("viewpointField"),
@@ -73,7 +76,7 @@ export function SampleSummary({
                 ["ground", "elevated", "aerial"],
                 (view) => onChange({ ...draft, view }),
               )
-            ) : !draft.revealed ? (
+            ) : needsReveal && !draft.revealed ? (
               <Button
                 variant="soft"
                 size="2"
@@ -84,7 +87,9 @@ export function SampleSummary({
               </Button>
             ) : (
               <>
-                <div className="prompt-callout">{prompt}</div>
+                {needsReveal && prompt && (
+                  <div className="prompt-callout">{prompt}</div>
+                )}
                 {field(
                   t("genStatusField"),
                   draft.status,
@@ -164,7 +169,7 @@ export function SampleSummary({
                 placeholder={t("step2ReasonPlaceholder")}
                 onChange={(e) => onChange({ ...draft, reason: e.target.value })}
               />
-              {(isLegacy || task.schema?.require_step2_reason) &&
+              {(isRescuePair || task.schema?.require_step2_reason) &&
                 !draft.reason.trim() && (
                   <small className="inline-note">{t("step2ReasonHint")}</small>
                 )}

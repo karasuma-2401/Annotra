@@ -11,6 +11,19 @@ def digest(b):
     return hashlib.sha256(b).hexdigest()
 
 
+def is_rescuepair_project(pmeta: dict | None) -> bool:
+    if not pmeta:
+        return True
+    if pmeta.get("is_rescuepair") is not None:
+        return bool(pmeta.get("is_rescuepair"))
+    if pmeta.get("is_legacy", True):
+        return True
+    if pmeta.get("template") == "rescuepair_audit":
+        return True
+    schema = pmeta.get("schema")
+    return isinstance(schema, dict) and schema.get("template") == "rescuepair_audit"
+
+
 def classes(profile):
     if profile not in ("legacy-v1", "v2.1"):
         raise ValueError("Unknown ontology")
@@ -149,11 +162,13 @@ def check(d, item, review, submit):
     }
     linked = set()
     props = item.get("proposals", [])
+    ontology = item.get("ontology")
+    valid_classes = classes(ontology) if ontology in ("legacy-v1", "v2.1") else classes("v2.1")
     for b in d.boxes:
         require(b.id.startswith(b.side + "-") and b.id not in seen, "ID không hợp lệ")
         seen.add(b.id)
         require(
-            b.cls in classes(item["ontology"])
+            b.cls in valid_classes
             and b.side in item["images"]
             and geometry(b.model_dump(), item),
             "Lớp hoặc tọa độ không hợp lệ",
@@ -172,7 +187,9 @@ def check(d, item, review, submit):
             require(b.side == p["side"], "Sai ảnh")
             if b.decision == "accepted":
                 require(
-                    b.cls == p["cls"] and list(b.xy) == p["xy"], "Khung đã thay đổi"
+                    b.cls == p["cls"]
+                    and [float(v) for v in b.xy] == [float(v) for v in p["xy"]],
+                    "Khung đã thay đổi",
                 )
         if not submit or b.decision == "rejected":
             continue
@@ -193,8 +210,11 @@ def check(d, item, review, submit):
     require(len(sources) == len(props), "Thiếu quyết định cho gợi ý")
     if submit:
         require(d.scanned, "Cần rà toàn ảnh")
+        has_instruction = bool(str(item.get("instruction") or "").strip())
         require(
-            d.view if "real" in item["images"] else d.status and d.revealed,
+            d.view
+            if "real" in item["images"]
+            else d.status and (d.revealed or not has_instruction),
             "Thiếu góc nhìn hoặc trạng thái cặp",
         )
         if review:
@@ -209,7 +229,7 @@ def render(item, d, step, users, minutes):
             "step": step,
             "annotators": users,
             "minutes_spent": round(minutes, 3),
-            "guideline_version": "studio-sandbox",
+            "guideline_version": "2.1",
             "proposals_shown": item.get("method", "none")
             if item["mode"] == "assisted"
             else "none",

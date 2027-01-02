@@ -42,6 +42,8 @@ export type Task = {
   ontology: string;
   schema?: ProjectSchema;
   is_legacy?: boolean;
+  is_rescuepair?: boolean;
+  has_instruction?: boolean;
   run: string;
   proposals: Box[];
   rev: number;
